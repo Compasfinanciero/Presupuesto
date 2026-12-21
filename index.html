@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Moni Finanzas v6 — Organización Compartida con Supabase</title>
+  <title>Compás financiero — Organización Compartida con Supabase</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
@@ -113,6 +113,13 @@
     }
     .row-ing td:nth-child(4) { color: var(--ok); font-weight: 700; }
     .row-gas td:nth-child(4) { color: var(--bad); font-weight: 700; }
+    .row-gas.dragging { opacity: 0.45; background: #fff1f2; }
+    .row-gas.drag-over td { border-top: 2px solid var(--bad); }
+    .drag-handle {
+      cursor: grab; user-select: none; color: var(--muted);
+      padding: 2px 6px; border-radius: 6px; font-weight: 800; margin-right: 4px;
+    }
+    .drag-handle:active { cursor: grabbing; }
     .ok { color: var(--ok); font-weight: 700; }
     .bad { color: var(--bad); font-weight: 700; }
     .filter-bar {
@@ -135,7 +142,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>Moni Finanzas</h1>
+      <h1>Compás financiero</h1>
       <p id="subtituloApp">Organización de Ingresos, Gastos y Patrimonio · Local + Supabase</p>
     </div>
     <div class="controls">
@@ -231,7 +238,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
             <h3 class="card-title gas">▼ Gastos por Categoría</h3>
-            <p class="card-sub">Edita nombres, ordena por monto en cada categoría, reordena (↑↓) o reclasifica a otra categoría.</p>
+            <p class="card-sub">Edita nombres, arrastra conceptos (⠿) dentro de la categoría, ordena por monto, usa ↑↓ o reclasifica.</p>
           </div>
           <span class="bad" id="totalGastosHeader"></span>
         </div>
@@ -328,9 +335,9 @@
     // =========================================================================
     // 1. CONFIGURACIÓN DE SUPABASE (Reemplaza estos valores con tu proyecto)
     // =========================================================================
-    const SUPABASE_URL = "https://nodlpindmdcohowbgnro.supabase.co";
-    const SUPABASE_ANON_KEY = "sb_publishable_Cys9fnJ6YLKiYF2iJK5C8A_ykFk-3b3";
-    const SUPABASE_TABLE = "workspaces"
+    const SUPABASE_URL = "https://TU_PROYECTO.supabase.co";
+    const SUPABASE_ANON_KEY = "TU_ANON_KEY";
+    const SUPABASE_TABLE = "workspaces"; // Columnas: id (text PK), state_json (jsonb), updated_at (timestamptz)
 
     // Obtener ?room=ID desde la URL
     const urlParams = new URLSearchParams(window.location.search);
@@ -779,6 +786,69 @@
       persist(); renderCarga();
     }
 
+    const PALETA_GASTOS = [
+      "#dc2626", "#ea580c", "#d97706", "#ca8a04", "#65a30d",
+      "#0d9488", "#0284c7", "#2563eb", "#4f46e5", "#7c3aed",
+      "#c026d3", "#db2777", "#e11d48", "#475569", "#78716c"
+    ];
+    let dragGastoCtx = null;
+
+    function limpiarEstilosDrag() {
+      document.querySelectorAll("#categoriasBox tr.row-gas").forEach(r => {
+        r.classList.remove("dragging", "drag-over");
+      });
+    }
+
+    function onDragStartGasto(e, tr) {
+      const cat = tr.dataset.cat;
+      const idx = Number(tr.dataset.idx);
+      dragGastoCtx = { cat, idx };
+      tr.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", JSON.stringify(dragGastoCtx));
+      }
+    }
+
+    function onDragOverGasto(e, tr) {
+      if (!dragGastoCtx) return;
+      if (tr.dataset.cat !== dragGastoCtx.cat) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      document.querySelectorAll("#categoriasBox tr.row-gas.drag-over").forEach(r => {
+        if (r !== tr) r.classList.remove("drag-over");
+      });
+      tr.classList.add("drag-over");
+    }
+
+    function onDropGasto(e, tr) {
+      e.preventDefault();
+      let ctx = dragGastoCtx;
+      if (!ctx && e.dataTransfer) {
+        try { ctx = JSON.parse(e.dataTransfer.getData("text/plain")); } catch {}
+      }
+      const targetCat = tr.dataset.cat;
+      const targetIdx = Number(tr.dataset.idx);
+      limpiarEstilosDrag();
+      dragGastoCtx = null;
+      if (!ctx || ctx.cat !== targetCat || ctx.idx === targetIdx) return;
+
+      const arr = state.borrador.gastos[targetCat];
+      if (!Array.isArray(arr)) return;
+      const [moved] = arr.splice(ctx.idx, 1);
+      if (!moved) return;
+      const insertAt = ctx.idx < targetIdx ? targetIdx : targetIdx;
+      arr.splice(insertAt, 0, moved);
+      delete state.ordenCategorias[targetCat];
+      persist();
+      renderCarga();
+    }
+
+    function onDragEndGasto() {
+      limpiarEstilosDrag();
+      dragGastoCtx = null;
+    }
+
     function renderChart(id, cfg) {
       if (charts[id]) charts[id].destroy();
       charts[id] = new Chart(document.getElementById(id), cfg);
@@ -853,15 +923,20 @@
 
       const entries = Object.entries(m.porCatARS).filter(([,v]) => v > 0);
       const totalCat = entries.reduce((a,[,b]) => a + b, 0) || 1;
-      document.getElementById("proporcionBox").innerHTML = entries.map(([k,v]) =>
-        `<div class="legend-row"><span>${k}</span><strong class="bad">${((v/totalCat)*100).toFixed(1)}%</strong></div>`
-      ).join("") || "<p class='card-sub'>Sin gastos cargados.</p>";
+      document.getElementById("proporcionBox").innerHTML = entries.map(([k,v], i) => {
+        const col = PALETA_GASTOS[i % PALETA_GASTOS.length];
+        return `<div class="legend-row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:8px;"></span>${k}</span><strong style="color:${col}">${((v/totalCat)*100).toFixed(1)}%</strong></div>`;
+      }).join("") || "<p class='card-sub'>Sin gastos cargados.</p>";
 
       renderChart("chartResumenCats", {
         type: "bar",
         data: {
           labels: entries.map(([k]) => k.replace(/^\d+\.\s*/, "")),
-          datasets: [{ label: "Total ARS", data: entries.map(([,v]) => v), backgroundColor: "#dc2626" }]
+          datasets: [{
+            label: "Total ARS",
+            data: entries.map(([,v]) => v),
+            backgroundColor: entries.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length])
+          }]
         },
         options: { indexAxis: "y", plugins: { legend: { display: false } } }
       });
@@ -923,8 +998,8 @@
             `<option value="${escAttr(optCat.nombre)}" ${optCat.nombre === cat.nombre ? "selected" : ""}>${optCat.corta}</option>`
           ).join("");
           return `
-            <tr class="row-gas">
-              <td><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></td>
+            <tr class="row-gas" draggable="true" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" ondragstart="onDragStartGasto(event,this)" ondragover="onDragOverGasto(event,this)" ondrop="onDropGasto(event,this)" ondragend="onDragEndGasto()">
+              <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar dentro de la categoría">⠿</span><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></div></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'ars')" value="${x.ars}" /></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'usd')" value="${x.usd}" /></td>
               <td>${fmtARS((+x.ars||0) + (+x.usd||0)*tc)}</td>
@@ -1101,13 +1176,15 @@
       const calcB = mB ? calcularMetricas(mB.data) : null;
       const labels = CATEGORIAS_DEF.map(c => c.corta);
 
+      const catColorsA = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length] + "99");
+      const catColorsB = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length]);
       renderChart("chartCompCats", {
         type: "bar",
         data: {
           labels,
           datasets: [
-            { label: mA?.mes || "Mes A", data: CATEGORIAS_DEF.map(c => calcA ? calcA.porCatARS[c.nombre] || 0 : 0), backgroundColor: "#475569" },
-            { label: mB?.mes || "Mes B", data: CATEGORIAS_DEF.map(c => calcB ? calcB.porCatARS[c.nombre] || 0 : 0), backgroundColor: "#dc2626" }
+            { label: mA?.mes || "Mes A", data: CATEGORIAS_DEF.map(c => calcA ? calcA.porCatARS[c.nombre] || 0 : 0), backgroundColor: catColorsA, borderColor: catColorsB, borderWidth: 1 },
+            { label: mB?.mes || "Mes B", data: CATEGORIAS_DEF.map(c => calcB ? calcB.porCatARS[c.nombre] || 0 : 0), backgroundColor: catColorsB }
           ]
         }
       });
