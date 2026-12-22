@@ -115,6 +115,10 @@
     .row-gas td:nth-child(4) { color: var(--bad); font-weight: 700; }
     .row-gas.dragging { opacity: 0.45; background: #fff1f2; }
     .row-gas.drag-over td { border-top: 2px solid var(--bad); }
+    button.usd-active { background: #0284c7; color: #fff; border-color: #0284c7; }
+    .row-ing.dragging { opacity: 0.45; background: #f0fdf4; }
+    .row-ing.drag-over td { border-top: 2px solid var(--ok); }
+    .ing-body.collapsed { display: none; }
     .drag-handle {
       cursor: grab; user-select: none; color: var(--muted);
       padding: 2px 6px; border-radius: 6px; font-weight: 800; margin-right: 4px;
@@ -143,7 +147,6 @@
   <header class="topbar">
     <div class="brand">
       <h1>Compás financiero</h1>
-      <p id="subtituloApp">Organización de Ingresos, Gastos y Patrimonio · Local + Supabase</p>
     </div>
     <div class="controls">
       <span class="sync-badge" id="syncBadge">Modo local</span>
@@ -158,6 +161,7 @@
         <input type="number" id="tcActual" step="0.01" style="width:82px" onchange="actualizarTC()" />
         <span>ARS</span>
       </div>
+      <button type="button" id="btnToggleUSD" onclick="toggleVistaUSD()" title="Convertir todas las visualizaciones a USD al TC del mes">Ver en USD</button>
       <button class="primary" onclick="guardarCorte()">Guardar corte</button>
       <span class="status-toast" id="estadoGuardado"></span>
     </div>
@@ -218,20 +222,25 @@
       </div>
 
       <div class="card card-ing">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer;" onclick="toggleIngresosCollapse()">
           <div>
             <h3 class="card-title ing">▲ Ingresos Mensuales</h3>
-            <p class="card-sub">Haz clic en el nombre de cualquier concepto para editarlo o usa ↑↓ para reordenar.</p>
+            <p class="card-sub">Edita nombres, arrastra conceptos (⠿), ordena por monto, usa ↑↓ o colapsa.</p>
           </div>
-          <span class="ok" id="totalIngresosHeader"></span>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="sm sort-btn" id="btnOrdenIngresos" onclick="event.stopPropagation(); ordenarIngresosPorMonto();">⇅ Ordenar monto</button>
+            <span class="ok" id="totalIngresosHeader"></span>
+          </div>
         </div>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead><tr><th>Concepto (editable)</th><th>Pesos (ARS)</th><th>Dólares (USD)</th><th>Total en ARS</th><th>Orden / Acción</th></tr></thead>
-            <tbody id="tbodyIngresos"></tbody>
-          </table>
+        <div id="ingresosBody" class="ing-body">
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Concepto (editable)</th><th>Pesos (ARS)</th><th>Dólares (USD)</th><th id="thIngTotal">Total en ARS</th><th>Orden / Acción</th></tr></thead>
+              <tbody id="tbodyIngresos"></tbody>
+            </table>
+          </div>
+          <button class="sm" style="margin-top:8px;" onclick="agregarIngreso()">+ Agregar concepto de ingreso</button>
         </div>
-        <button class="sm" style="margin-top:8px;" onclick="agregarIngreso()">+ Agregar concepto de ingreso</button>
       </div>
 
       <div class="card card-gas">
@@ -503,6 +512,9 @@
 
     let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || seedDatosReales();
     state.ordenCategorias = state.ordenCategorias || {};
+    state.vistaUSD = !!state.vistaUSD;
+    state.ingresosColapsados = !!state.ingresosColapsados;
+    state.ordenIngresos = state.ordenIngresos || null;
     state.borrador = normalizeData(state.borrador);
     state.cortes.forEach(c => c.data = normalizeData(c.data));
 
@@ -609,6 +621,26 @@
     }
     function fmtUSD(n) {
       return "US$ " + Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+    function getTCActual() {
+      const tc = Number(state.borrador?.tc);
+      return tc > 0 ? tc : 1400;
+    }
+    function fmtVista(arsAmount, tcOverride = null) {
+      const tc = tcOverride && tcOverride > 0 ? tcOverride : getTCActual();
+      if (state.vistaUSD) {
+        return "US$ " + (Number(arsAmount || 0) / tc).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+      }
+      return fmtARS(arsAmount);
+    }
+    function valVista(arsAmount, tcOverride = null) {
+      const tc = tcOverride && tcOverride > 0 ? tcOverride : getTCActual();
+      return state.vistaUSD ? (Number(arsAmount || 0) / tc) : Number(arsAmount || 0);
+    }
+    function toggleVistaUSD() {
+      state.vistaUSD = !state.vistaUSD;
+      persist();
+      render();
     }
     function escAttr(s) {
       return String(s || "").replace(/"/g, "&quot;");
@@ -718,8 +750,18 @@
       renderEvolucion();
     }
 
+    function toggleIngresosCollapse(forceState) {
+      const body = document.getElementById("ingresosBody");
+      if (!body) return;
+      const shouldCollapse = typeof forceState === "boolean" ? forceState : !body.classList.contains("collapsed");
+      body.classList.toggle("collapsed", shouldCollapse);
+      state.ingresosColapsados = shouldCollapse;
+      persist();
+    }
+
     function toggleTodasCategorias(abrir) {
       document.querySelectorAll(".cat-acc").forEach(el => el.classList.toggle("open", abrir));
+      toggleIngresosCollapse(!abrir);
     }
 
     function agregarIngreso() {
@@ -849,6 +891,69 @@
       dragGastoCtx = null;
     }
 
+    let dragIngresoIdx = null;
+    function limpiarEstilosDragIngreso() {
+      document.querySelectorAll("#tbodyIngresos tr.row-ing").forEach(r => {
+        r.classList.remove("dragging", "drag-over");
+      });
+    }
+    function onDragStartIngreso(e, tr) {
+      dragIngresoIdx = Number(tr.dataset.idx);
+      tr.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(dragIngresoIdx));
+      }
+    }
+    function onDragOverIngreso(e, tr) {
+      if (dragIngresoIdx === null) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      document.querySelectorAll("#tbodyIngresos tr.row-ing.drag-over").forEach(r => {
+        if (r !== tr) r.classList.remove("drag-over");
+      });
+      tr.classList.add("drag-over");
+    }
+    function onDropIngreso(e, tr) {
+      e.preventDefault();
+      let fromIdx = dragIngresoIdx;
+      if (fromIdx === null && e.dataTransfer) {
+        const parsed = Number(e.dataTransfer.getData("text/plain"));
+        if (!Number.isNaN(parsed)) fromIdx = parsed;
+      }
+      const toIdx = Number(tr.dataset.idx);
+      limpiarEstilosDragIngreso();
+      dragIngresoIdx = null;
+      if (fromIdx === null || fromIdx === toIdx) return;
+      const arr = state.borrador.ingresos;
+      if (!Array.isArray(arr)) return;
+      const [moved] = arr.splice(fromIdx, 1);
+      if (!moved) return;
+      arr.splice(toIdx, 0, moved);
+      state.ordenIngresos = null;
+      persist();
+      renderCarga();
+    }
+    function onDragEndIngreso() {
+      limpiarEstilosDragIngreso();
+      dragIngresoIdx = null;
+    }
+    function ordenarIngresosPorMonto() {
+      const items = state.borrador.ingresos;
+      if (!Array.isArray(items) || items.length < 2) return;
+      const tc = getTCActual();
+      const dir = state.ordenIngresos === "desc" ? "asc" : "desc";
+      items.sort((a, b) => {
+        const totA = (+a.ars || 0) + (+a.usd || 0) * tc;
+        const totB = (+b.ars || 0) + (+b.usd || 0) * tc;
+        if (totA !== totB) return dir === "desc" ? totB - totA : totA - totB;
+        return String(a.concepto || "").localeCompare(String(b.concepto || ""), "es");
+      });
+      state.ordenIngresos = dir;
+      persist();
+      renderCarga();
+    }
+
     function renderChart(id, cfg) {
       if (charts[id]) charts[id].destroy();
       charts[id] = new Chart(document.getElementById(id), cfg);
@@ -862,23 +967,24 @@
       const objP2 = m.gasTotalARS * meses;
       const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
-      document.getElementById("p2Titulo").textContent = `Segundo Pilar (${meses} meses)`;
+      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses)`;
       document.getElementById("p2PctLabel").textContent = `${p2Pct.toFixed(0)}%`;
       document.getElementById("p2BarFill").style.width = `${p2Pct}%`;
-      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtARS(objP2)} · ${faltanP2 > 0 ? 'Faltan ' + fmtARS(faltanP2) : '¡Objetivo cubierto!'}`;
+      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
     }
 
     function renderResumen() {
       const m = calcularMetricas(state.borrador);
+      const monLabel = state.vistaUSD ? "USD (al TC del mes)" : "ARS";
       document.getElementById("resumenTitulo").textContent = `Resumen Ejecutivo · ${state.mesActual}`;
-      document.getElementById("resumenSub").textContent = `Valores consolidados en tiempo real al tipo de cambio de ${fmtARS(m.tc)} / USD.`;
+      document.getElementById("resumenSub").textContent = `Valores consolidados en ${monLabel} al tipo de cambio de ${fmtARS(m.tc)} / USD.`;
 
       document.getElementById("kpisResumen").innerHTML = `
-        <div class="kpi kpi-ing"><small>▲ Ingresos Totales</small><strong>${fmtARS(m.ingTotalARS)}</strong><div class="subline">ARS: ${fmtARS(m.ingARS)} · USD: ${fmtUSD(m.ingUSD)}</div></div>
-        <div class="kpi kpi-gas"><small>▼ Gastos Totales</small><strong>${fmtARS(m.gasTotalARS)}</strong><div class="subline">ARS: ${fmtARS(m.gasARS)} · USD: ${fmtUSD(m.gasUSD)}</div></div>
-        <div class="kpi"><small>Excedente Mensual</small><strong class="${m.excARS>=0?'ok':'bad'}">${fmtARS(m.excARS)}</strong><div class="subline">Ingresos menos gastos totales</div></div>
+        <div class="kpi kpi-ing"><small>▲ Ingresos Totales</small><strong>${fmtVista(m.ingTotalARS, m.tc)}</strong><div class="subline">ARS: ${fmtARS(m.ingARS)} · USD: ${fmtUSD(m.ingUSD)}</div></div>
+        <div class="kpi kpi-gas"><small>▼ Gastos Totales</small><strong>${fmtVista(m.gasTotalARS, m.tc)}</strong><div class="subline">ARS: ${fmtARS(m.gasARS)} · USD: ${fmtUSD(m.gasUSD)}</div></div>
+        <div class="kpi"><small>Excedente Mensual</small><strong class="${m.excARS>=0?'ok':'bad'}">${fmtVista(m.excARS, m.tc)}</strong><div class="subline">Ingresos menos gastos totales</div></div>
         <div class="kpi"><small>Tasa de Ahorro</small><strong>${m.pctAhorro.toFixed(1)}%</strong><div class="subline">Excedente / Ingresos</div></div>
-        <div class="kpi"><small>Patrimonio Neto</small><strong>${fmtARS(m.patNetoARS)}</strong><div class="subline">Activos: ${fmtARS(m.actTotalARS)} · Deudas: ${fmtARS(m.deuTotalARS)}</div></div>
+        <div class="kpi"><small>Patrimonio Neto</small><strong>${fmtVista(m.patNetoARS, m.tc)}</strong><div class="subline">Activos: ${fmtVista(m.actTotalARS, m.tc)} · Deudas: ${fmtVista(m.deuTotalARS, m.tc)}</div></div>
       `;
 
       const p1Pct = m.gasTotalARS > 0 ? Math.min(100, (m.actTotalARS / m.gasTotalARS) * 100) : 0;
@@ -888,16 +994,16 @@
       const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
 
-      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos líquidos actuales (${fmtARS(m.actTotalARS)}) frente a tus gastos mensuales.`;
+      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos líquidos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus gastos mensuales.`;
       document.getElementById("pilaresBox").innerHTML = `
         <div class="pillar">
-          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar (1 mes)</strong><span>Cobertura: ${p1Meses} meses</span></div>
+          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar · Equivalente a un mes de gastos</strong><span>Cobertura: ${p1Meses} meses</span></div>
           <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
-          <small style="color:var(--muted)">Objetivo: ${fmtARS(m.gasTotalARS)} · ${m.excARS>=0?'Cubierto con excedente.':'Revisar excedente.'}</small>
+          <small style="color:var(--muted)">Objetivo: ${fmtVista(m.gasTotalARS, m.tc)} · ${m.excARS>=0?'Cubierto con excedente.':'Revisar excedente.'}</small>
         </div>
         <div class="pillar">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong id="p2Titulo">Segundo Pilar (${pilarMeses} meses)</strong>
+            <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses)</strong>
             <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
           </div>
           <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
@@ -910,7 +1016,7 @@
               <span>24 meses</span>
             </div>
           </div>
-          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtARS(objP2)} · ${faltanP2 > 0 ? 'Faltan ' + fmtARS(faltanP2) : '¡Objetivo cubierto!'}</small>
+          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
         </div>
       `;
 
@@ -933,8 +1039,8 @@
         data: {
           labels: entries.map(([k]) => k.replace(/^\d+\.\s*/, "")),
           datasets: [{
-            label: "Total ARS",
-            data: entries.map(([,v]) => v),
+            label: state.vistaUSD ? "Total USD" : "Total ARS",
+            data: entries.map(([,v]) => Number(valVista(v, m.tc).toFixed(2))),
             backgroundColor: entries.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length])
           }]
         },
@@ -953,18 +1059,27 @@
       const hadRenderedCats = document.querySelectorAll("#categoriasBox .cat-acc").length > 0;
       document.getElementById("chkSoloConValor").checked = soloVal;
 
+      document.getElementById("ingresosBody").classList.toggle("collapsed", !!state.ingresosColapsados);
+      document.getElementById("thIngTotal").textContent = state.vistaUSD ? "Total en USD" : "Total en ARS";
+      const btnOrdIng = document.getElementById("btnOrdenIngresos");
+      if (btnOrdIng) {
+        const dirIng = state.ordenIngresos || null;
+        btnOrdIng.classList.toggle("active", !!dirIng);
+        btnOrdIng.textContent = dirIng === "desc" ? "↓ Mayor a menor" : dirIng === "asc" ? "↑ Menor a mayor" : "⇅ Ordenar monto";
+      }
+
       const totalIng = state.borrador.ingresos.reduce((a, x) => a + (+x.ars||0) + (+x.usd||0)*tc, 0);
-      document.getElementById("totalIngresosHeader").textContent = `Total: ${fmtARS(totalIng)}`;
+      document.getElementById("totalIngresosHeader").textContent = `Total: ${fmtVista(totalIng, tc)}`;
 
       document.getElementById("tbodyIngresos").innerHTML = state.borrador.ingresos
         .map((v, idx) => ({ v, idx }))
         .filter(({ v }) => !soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0)
         .map(({ v, idx }) => `
-          <tr class="row-ing">
-            <td><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador.ingresos[${idx}].concepto=this.value;persist();" /></td>
+          <tr class="row-ing" draggable="true" data-idx="${idx}" ondragstart="onDragStartIngreso(event,this)" ondragover="onDragOverIngreso(event,this)" ondrop="onDropIngreso(event,this)" ondragend="onDragEndIngreso()">
+            <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar">⠿</span><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador.ingresos[${idx}].concepto=this.value;persist();" /></div></td>
             <td><input type="number" step="0.01" value="${v.ars}" onchange="state.borrador.ingresos[${idx}].ars=+this.value||0;persist();renderCarga();" /></td>
             <td><input type="number" step="0.01" value="${v.usd}" onchange="state.borrador.ingresos[${idx}].usd=+this.value||0;persist();renderCarga();" /></td>
-            <td>${fmtARS((+v.ars||0) + (+v.usd||0)*tc)}</td>
+            <td>${fmtVista((+v.ars||0) + (+v.usd||0)*tc, tc)}</td>
             <td style="white-space:nowrap;">
               <button class="sm" title="Subir" onclick="moverItemArray(state.borrador.ingresos,${idx},-1)">↑</button>
               <button class="sm" title="Bajar" onclick="moverItemArray(state.borrador.ingresos,${idx},1)">↓</button>
@@ -1002,7 +1117,7 @@
               <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar dentro de la categoría">⠿</span><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></div></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'ars')" value="${x.ars}" /></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'usd')" value="${x.usd}" /></td>
-              <td>${fmtARS((+x.ars||0) + (+x.usd||0)*tc)}</td>
+              <td>${fmtVista((+x.ars||0) + (+x.usd||0)*tc, tc)}</td>
               <td style="white-space:nowrap;">
                 <select class="cat-move" title="Mover a otra categoría" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onReclasificarSelect(this)">${catOpts}</select>
                 <button class="sm" title="Subir" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onMoverGasto(this,-1)">↑</button>
@@ -1027,7 +1142,7 @@
                   data-cat="${escAttr(cat.nombre)}"
                   onclick="event.stopPropagation(); ordenarCategoriaPorMonto(this.dataset.cat);"
                 >${sortLabel}</button>
-                <span class="sub-amt">Subtotal al TC ${tc}: ${fmtARS(subARS)}</span>
+                <span class="sub-amt">Subtotal al TC ${tc}: ${fmtVista(subARS, tc)}</span>
               </div>
             </div>
             <div class="cat-body">
@@ -1043,7 +1158,7 @@
         `;
       }).join("");
 
-      document.getElementById("totalGastosHeader").textContent = `Total: ${fmtARS(totalGasGlobal)}`;
+      document.getElementById("totalGastosHeader").textContent = `Total: ${fmtVista(totalGasGlobal, tc)}`;
       document.getElementById("categoriasBox").innerHTML = catsHtml || `<p class="card-sub">No hay gastos con valores cargados.</p>`;
 
       const renderPatTable = (key, tbodyId) => {
@@ -1105,11 +1220,11 @@
         return `<tr>
           <td><strong>${c.mes}</strong></td>
           <td>${fmtARS(m.tc)}</td>
-          <td class="ok">${fmtARS(m.ingTotalARS)}</td>
-          <td class="bad">${fmtARS(m.gasTotalARS)}</td>
-          <td class="${m.excARS>=0?'ok':'bad'}">${fmtARS(m.excARS)}</td>
+          <td class="ok">${fmtVista(m.ingTotalARS, m.tc)}</td>
+          <td class="bad">${fmtVista(m.gasTotalARS, m.tc)}</td>
+          <td class="${m.excARS>=0?'ok':'bad'}">${fmtVista(m.excARS, m.tc)}</td>
           <td>${m.pctAhorro.toFixed(1)}%</td>
-          <td>${fmtARS(m.patNetoARS)}</td>
+          <td>${fmtVista(m.patNetoARS, m.tc)}</td>
           <td style="white-space:nowrap;">
             <button class="sm" onclick="cargarCorteEnCurso('${c.mes}')">Editar</button>
             <button class="sm danger" onclick="borrarCorte('${c.mes}')">Borrar</button>
@@ -1123,8 +1238,8 @@
       const calc = state.cortes.map(c => calcularMetricas(c.data));
       const modo = state.modoFlujo || "TODO";
 
-      const ingSeries = calc.map(m => modo === "ARS" ? m.ingARS : modo === "USD" ? m.ingUSD : m.ingTotalARS);
-      const gasSeries = calc.map(m => modo === "ARS" ? m.gasARS : modo === "USD" ? m.gasUSD : m.gasTotalARS);
+      const ingSeries = calc.map(m => modo === "ARS" ? (state.vistaUSD ? m.ingARS/m.tc : m.ingARS) : modo === "USD" ? m.ingUSD : valVista(m.ingTotalARS, m.tc));
+      const gasSeries = calc.map(m => modo === "ARS" ? (state.vistaUSD ? m.gasARS/m.tc : m.gasARS) : modo === "USD" ? m.gasUSD : valVista(m.gasTotalARS, m.tc));
       const excSeries = ingSeries.map((v, i) => v - gasSeries[i]);
 
       renderChart("chartFlujoHist", {
@@ -1144,9 +1259,9 @@
         data: {
           labels,
           datasets: [
-            { label: "Activos", data: calc.map(m => m.actTotalARS), borderColor: "#0284c7" },
-            { label: "Deudas", data: calc.map(m => m.deuTotalARS), borderColor: "#d97706" },
-            { label: "Patrimonio Neto", data: calc.map(m => m.patNetoARS), borderColor: "#0f172a" }
+            { label: "Activos", data: calc.map(m => Number(valVista(m.actTotalARS, m.tc).toFixed(2))), borderColor: "#0284c7" },
+            { label: "Deudas", data: calc.map(m => Number(valVista(m.deuTotalARS, m.tc).toFixed(2))), borderColor: "#d97706" },
+            { label: "Patrimonio Neto", data: calc.map(m => Number(valVista(m.patNetoARS, m.tc).toFixed(2))), borderColor: "#0f172a" }
           ]
         }
       });
@@ -1183,8 +1298,8 @@
         data: {
           labels,
           datasets: [
-            { label: mA?.mes || "Mes A", data: CATEGORIAS_DEF.map(c => calcA ? calcA.porCatARS[c.nombre] || 0 : 0), backgroundColor: catColorsA, borderColor: catColorsB, borderWidth: 1 },
-            { label: mB?.mes || "Mes B", data: CATEGORIAS_DEF.map(c => calcB ? calcB.porCatARS[c.nombre] || 0 : 0), backgroundColor: catColorsB }
+            { label: mA?.mes || "Mes A", data: CATEGORIAS_DEF.map(c => calcA ? Number(valVista(calcA.porCatARS[c.nombre] || 0, calcA.tc).toFixed(2)) : 0), backgroundColor: catColorsA, borderColor: catColorsB, borderWidth: 1 },
+            { label: mB?.mes || "Mes B", data: CATEGORIAS_DEF.map(c => calcB ? Number(valVista(calcB.porCatARS[c.nombre] || 0, calcB.tc).toFixed(2)) : 0), backgroundColor: catColorsB }
           ]
         }
       });
@@ -1235,6 +1350,11 @@
     function render() {
       document.getElementById("mesActual").value = state.mesActual;
       document.getElementById("tcActual").value = state.borrador.tc;
+      const btnUSD = document.getElementById("btnToggleUSD");
+      if (btnUSD) {
+        btnUSD.classList.toggle("usd-active", !!state.vistaUSD);
+        btnUSD.textContent = state.vistaUSD ? "Ver en ARS" : "Ver en USD";
+      }
       if (currentTab === "resumen") renderResumen();
       if (currentTab === "carga") renderCarga();
       if (currentTab === "historial") renderHistorial();
@@ -1244,7 +1364,6 @@
     // Arranque
     render();
     if (ROOM_ID) {
-      document.getElementById("subtituloApp").textContent = `Sala compartida: ${ROOM_ID} · Persistencia local + Supabase`;
       document.getElementById("btnRecargarNube").style.display = "inline-block";
       if (sbClient) {
         cargarDesdeNube(false);
