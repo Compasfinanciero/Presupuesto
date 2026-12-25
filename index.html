@@ -140,18 +140,89 @@
     .legend-list { font-size: 0.85rem; }
     .legend-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--border); }
     .status-toast { font-size: 0.8rem; color: var(--ok); font-weight: 700; }
+    .auth-overlay {
+      position: fixed; inset: 0; z-index: 100; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .auth-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 28px; width: 100%; max-width: 410px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .auth-card h2 { margin: 0 0 6px; font-size: 1.35rem; font-weight: 800; color: var(--primary); }
+    .auth-card p { margin: 0 0 18px; font-size: 0.88rem; color: var(--muted); }
+    .auth-field { margin-bottom: 12px; }
+    .auth-field label { display: block; font-size: 0.8rem; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+    .auth-field input {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 0.92rem; outline: none; background: var(--surface-2);
+    }
+    .auth-field input:focus { border-color: var(--primary); background: #fff; }
+    .auth-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+    .auth-actions button { width: 100%; padding: 10px; font-size: 0.92rem; }
+    .auth-msg { margin-top: 12px; font-size: 0.84rem; font-weight: 600; text-align: center; min-height: 20px; }
+    .auth-msg.err { color: var(--bad); }
+    .auth-msg.ok { color: var(--ok); }
+    .auth-toggle {
+      margin-top: 14px; text-align: center; font-size: 0.82rem; color: var(--muted);
+    }
+    .auth-toggle a { color: var(--primary); font-weight: 700; cursor: pointer; text-decoration: underline; }
+    .admin-box {
+      display: none; align-items: center; gap: 6px; background: #eff6ff;
+      border: 1px solid #bfdbfe; border-radius: 8px; padding: 5px 10px; font-size: 0.82rem; color: #1e40af; font-weight: 700;
+    }
+    .admin-box select {
+      border: none; background: transparent; font-weight: 700; color: #1e3a8a; outline: none; cursor: pointer; max-width: 180px;
+    }
+    .user-pill {
+      display: none; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--muted);
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px;
+    }
     canvas { max-height: 310px; }
   </style>
 </head>
 <body>
+  <div id="authOverlay" class="auth-overlay" style="display:none;">
+    <div class="auth-card">
+      <h2>Compás financiero</h2>
+      <p id="authSubtitle">Inicia sesión para acceder a tu presupuesto privado.</p>
+      <form id="authForm" onsubmit="onSubmitAuth(event)">
+        <div class="auth-field" id="authNombreWrap" style="display:none;">
+          <label for="authNombre">Nombre y apellido</label>
+          <input type="text" id="authNombre" placeholder="Ej: Juan Pérez" />
+        </div>
+        <div class="auth-field">
+          <label for="authEmail">Email</label>
+          <input type="email" id="authEmail" required placeholder="tu@email.com" />
+        </div>
+        <div class="auth-field">
+          <label for="authPassword">Contraseña</label>
+          <input type="password" id="authPassword" required minlength="6" placeholder="Mínimo 6 caracteres" />
+        </div>
+        <div class="auth-actions">
+          <button type="submit" class="primary" id="authSubmitBtn">Iniciar sesión</button>
+        </div>
+      </form>
+      <div id="authMsg" class="auth-msg"></div>
+      <div class="auth-toggle">
+        <span id="authToggleText">¿No tienes cuenta?</span>
+        <a onclick="toggleAuthMode()" id="authToggleLink">Crear cuenta</a>
+      </div>
+    </div>
+  </div>
   <header class="topbar">
     <div class="brand">
       <h1>Compás financiero</h1>
     </div>
     <div class="controls">
+      <div class="admin-box" id="adminBox">
+        <span>👤 Cliente:</span>
+        <select id="adminClientSelect" onchange="cambiarClienteAdmin(this.value)"></select>
+      </div>
       <span class="sync-badge" id="syncBadge">Modo local</span>
       <button class="sm" id="btnRecargarNube" style="display:none;" title="Traer últimos cambios desde Supabase" onclick="cargarDesdeNube(true)">↻ Recargar</button>
-      <button class="sm" id="btnCopiarLink" title="Copiar enlace compartible (?room=...)" onclick="copiarEnlaceSala()">🔗 Copiar enlace</button>
+      <button class="sm" id="btnCopiarLink" title="Copiar enlace de la app" onclick="copiarEnlaceSala()">🔗 Copiar enlace</button>
+      <span class="user-pill" id="userPill"></span>
+      <button class="sm" id="btnLogout" style="display:none;" onclick="cerrarSesion()">Salir</button>
       <div class="ctrl-box">
         <span>Mes:</span>
         <input type="month" id="mesActual" onchange="cambiarMesActual()" />
@@ -349,10 +420,6 @@
     const SUPABASE_TABLE = "workspaces"
 
     // Obtener ?room=ID desde la URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const ROOM_ID = (urlParams.get("room") || "").trim();
-    const STORAGE_KEY = ROOM_ID ? `moni_finanzas_v6_${ROOM_ID}` : "moni_finanzas_v4_state";
-
     const isSupabaseConfigured =
       SUPABASE_URL.startsWith("https://") &&
       !SUPABASE_URL.includes("TU_PROYECTO") &&
@@ -364,7 +431,16 @@
       ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
       : null;
 
+    let currentUser = null;
+    let currentProfile = null;
+    let isAdmin = false;
+    let activeWorkspaceId = null; // ID en workspaces (uuid o 'Presupuesto')
+    let activeOwnerId = null;     // owner_id del workspace actualmente abierto
+    let adminWorkspaces = [];
+    let authMode = "login";
     let syncTimer = null;
+
+    const getStorageKey = () => activeWorkspaceId ? `compas_fin_${activeWorkspaceId}` : "moni_finanzas_v4_state";
 
     function setSyncStatus(text, cls = "") {
       const badge = document.getElementById("syncBadge");
@@ -510,7 +586,7 @@
       return d;
     }
 
-    let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || seedDatosReales();
+    let state = JSON.parse(localStorage.getItem("moni_finanzas_v4_state") || "null") || seedDatosReales();
     state.ordenCategorias = state.ordenCategorias || {};
     state.vistaUSD = !!state.vistaUSD;
     state.ingresosColapsados = !!state.ingresosColapsados;
@@ -524,9 +600,170 @@
     // =========================================================================
     // 3. SINCRONIZACIÓN LOCAL + SUPABASE
     // =========================================================================
+    function toggleAuthMode() {
+      authMode = authMode === "login" ? "signup" : "login";
+      const isSignup = authMode === "signup";
+      document.getElementById("authNombreWrap").style.display = isSignup ? "block" : "none";
+      document.getElementById("authSubmitBtn").textContent = isSignup ? "Crear cuenta" : "Iniciar sesión";
+      document.getElementById("authSubtitle").textContent = isSignup
+        ? "Crea tu cuenta para guardar tu presupuesto de forma privada."
+        : "Inicia sesión para acceder a tu presupuesto privado.";
+      document.getElementById("authToggleText").textContent = isSignup ? "¿Ya tienes cuenta?" : "¿No tienes cuenta?";
+      document.getElementById("authToggleLink").textContent = isSignup ? "Iniciar sesión" : "Crear cuenta";
+      const msg = document.getElementById("authMsg");
+      msg.textContent = "";
+      msg.className = "auth-msg";
+    }
+
+    async function onSubmitAuth(e) {
+      e.preventDefault();
+      if (!sbClient) return;
+      const email = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const nombre = document.getElementById("authNombre").value.trim();
+      const msg = document.getElementById("authMsg");
+      const btn = document.getElementById("authSubmitBtn");
+      msg.textContent = "";
+      msg.className = "auth-msg";
+      btn.disabled = true;
+
+      try {
+        if (authMode === "login") {
+          const { error } = await sbClient.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+        } else {
+          const { data, error } = await sbClient.auth.signUp({
+            email,
+            password,
+            options: { data: { nombre: nombre || email.split("@")[0] } }
+          });
+          if (error) throw error;
+          if (!data.session) {
+            msg.textContent = "Cuenta creada. Revisa tu email para confirmarla o inicia sesión.";
+            msg.className = "auth-msg ok";
+            btn.disabled = false;
+            return;
+          }
+        }
+        await iniciarSesionActiva();
+      } catch (err) {
+        msg.textContent = err.message || "Error de autenticación.";
+        msg.className = "auth-msg err";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function cerrarSesion() {
+      if (!sbClient) return;
+      await sbClient.auth.signOut();
+      currentUser = null;
+      currentProfile = null;
+      isAdmin = false;
+      activeWorkspaceId = null;
+      activeOwnerId = null;
+      adminWorkspaces = [];
+      document.getElementById("adminBox").style.display = "none";
+      document.getElementById("userPill").style.display = "none";
+      document.getElementById("btnLogout").style.display = "none";
+      document.getElementById("btnRecargarNube").style.display = "none";
+      document.getElementById("authOverlay").style.display = "flex";
+      setSyncStatus("Sesión cerrada", "");
+    }
+
+    async function iniciarSesionActiva() {
+      if (!sbClient) return;
+      const { data: { session } } = await sbClient.auth.getSession();
+      if (!session || !session.user) {
+        document.getElementById("authOverlay").style.display = "flex";
+        return;
+      }
+
+      currentUser = session.user;
+      document.getElementById("authOverlay").style.display = "none";
+      document.getElementById("btnLogout").style.display = "inline-block";
+      document.getElementById("btnRecargarNube").style.display = "inline-block";
+
+      // Leer perfil y rol desde public.profiles
+      const { data: prof } = await sbClient
+        .from("profiles")
+        .select("id, email, nombre, rol")
+        .eq("id", currentUser.id)
+        .maybeSingle();
+
+      currentProfile = prof || { id: currentUser.id, email: currentUser.email, nombre: currentUser.email, rol: "cliente" };
+      isAdmin = currentProfile.rol === "admin";
+
+      const pill = document.getElementById("userPill");
+      pill.style.display = "inline-flex";
+      pill.textContent = `${isAdmin ? "Admin" : "Cliente"}: ${currentProfile.nombre || currentProfile.email}`;
+
+      if (isAdmin) {
+        await cargarListaClientesAdmin();
+      } else {
+        document.getElementById("adminBox").style.display = "none";
+        activeWorkspaceId = currentUser.id;
+        activeOwnerId = currentUser.id;
+        await cargarDesdeNube(false);
+      }
+    }
+
+    async function cargarListaClientesAdmin() {
+      try {
+        const [{ data: profiles }, { data: workspaces }] = await Promise.all([
+          sbClient.from("profiles").select("id, email, nombre, rol").order("nombre"),
+          sbClient.from(SUPABASE_TABLE).select("id, owner_id, nombre_cliente, updated_at")
+        ]);
+
+        const profMap = {};
+        (profiles || []).forEach(p => profMap[p.id] = p);
+
+        adminWorkspaces = (workspaces || []).map(w => {
+          const p = w.owner_id ? profMap[w.owner_id] : null;
+          const label = w.nombre_cliente || (p ? `${p.nombre || p.email} (${p.rol})` : w.id);
+          return { id: w.id, owner_id: w.owner_id || currentUser.id, label };
+        });
+
+        // Asegurar que el admin tenga también su propio espacio en el selector
+        if (!adminWorkspaces.some(w => w.id === currentUser.id)) {
+          adminWorkspaces.unshift({
+            id: currentUser.id,
+            owner_id: currentUser.id,
+            label: `${currentProfile.nombre || currentProfile.email} (mi presupuesto)`
+          });
+        }
+
+        const sel = document.getElementById("adminClientSelect");
+        sel.innerHTML = adminWorkspaces.map(w =>
+          `<option value="${escAttr(w.id)}">${escAttr(w.label)}</option>`
+        ).join("");
+        document.getElementById("adminBox").style.display = "inline-flex";
+
+        const chosen = activeWorkspaceId && adminWorkspaces.some(w => w.id === activeWorkspaceId)
+          ? activeWorkspaceId
+          : adminWorkspaces[0].id;
+        sel.value = chosen;
+        const meta = adminWorkspaces.find(w => w.id === chosen);
+        activeWorkspaceId = meta.id;
+        activeOwnerId = meta.owner_id;
+        await cargarDesdeNube(false);
+      } catch (err) {
+        console.error("Error cargando lista de clientes:", err);
+        setSyncStatus("Error cargando clientes", "bad");
+      }
+    }
+
+    async function cambiarClienteAdmin(wsId) {
+      const meta = adminWorkspaces.find(w => w.id === wsId);
+      if (!meta) return;
+      activeWorkspaceId = meta.id;
+      activeOwnerId = meta.owner_id;
+      await cargarDesdeNube(true);
+    }
+
     function persist(skipCloud = false) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      if (!skipCloud && sbClient && ROOM_ID) {
+      localStorage.setItem(getStorageKey(), JSON.stringify(state));
+      if (!skipCloud && sbClient && currentUser && activeWorkspaceId) {
         setSyncStatus("Guardando…", "warn");
         clearTimeout(syncTimer);
         syncTimer = setTimeout(() => guardarEnNube(), 600);
@@ -534,12 +771,16 @@
     }
 
     async function guardarEnNube() {
-      if (!sbClient || !ROOM_ID) return;
+      if (!sbClient || !currentUser || !activeWorkspaceId) return;
       try {
         const { error } = await sbClient
           .from(SUPABASE_TABLE)
           .upsert({
-            id: ROOM_ID,
+            id: activeWorkspaceId,
+            owner_id: activeOwnerId || currentUser.id,
+            nombre_cliente: (activeOwnerId === currentUser.id)
+              ? (currentProfile?.nombre || currentUser.email)
+              : undefined,
             state_json: state,
             updated_at: new Date().toISOString()
           });
@@ -553,13 +794,13 @@
     }
 
     async function cargarDesdeNube(mostrarToast = false) {
-      if (!sbClient || !ROOM_ID) return;
+      if (!sbClient || !currentUser || !activeWorkspaceId) return;
       setSyncStatus("Cargando nube…", "warn");
       try {
         const { data, error } = await sbClient
           .from(SUPABASE_TABLE)
-          .select("state_json, updated_at")
-          .eq("id", ROOM_ID)
+          .select("state_json, updated_at, owner_id")
+          .eq("id", activeWorkspaceId)
           .maybeSingle();
 
         if (error) throw error;
@@ -570,7 +811,7 @@
           parsed.cortes.forEach(c => c.data = normalizeData(c.data));
           parsed.ordenCategorias = parsed.ordenCategorias || {};
           state = parsed;
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          localStorage.setItem(getStorageKey(), JSON.stringify(state));
           render();
           const hora = data.updated_at
             ? new Date(data.updated_at).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })
@@ -582,7 +823,20 @@
             setTimeout(() => toast.textContent = "", 2500);
           }
         } else {
-          // Sala nueva: subimos el estado actual para inicializarla
+          // Usuario nuevo: inicializamos su propio espacio con la plantilla base en 0
+          state = {
+            mesActual: new Date().toISOString().slice(0, 7),
+            modoFlujo: "TODO",
+            soloConValor: false,
+            pilarMeses: 12,
+            ordenCategorias: {},
+            vistaUSD: false,
+            ingresosColapsados: false,
+            ordenIngresos: null,
+            borrador: crearPlantillaMes(1400),
+            cortes: []
+          };
+          render();
           await guardarEnNube();
         }
       } catch (err) {
@@ -592,12 +846,7 @@
     }
 
     function copiarEnlaceSala() {
-      const id = ROOM_ID || (prompt("Nombre o ID de la sala compartida (ej: moni-2026):", "moni-2026") || "").trim();
-      if (!id) return;
-      const url = new URL(window.location.href);
-      url.searchParams.set("room", id);
-      const link = url.toString();
-
+      const link = window.location.origin + window.location.pathname;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(link).then(() => {
           const toast = document.getElementById("estadoGuardado");
@@ -606,10 +855,6 @@
         }).catch(() => prompt("Copia este enlace:", link));
       } else {
         prompt("Copia este enlace:", link);
-      }
-
-      if (!ROOM_ID) {
-        window.location.href = link;
       }
     }
 
@@ -1214,7 +1459,7 @@
     }
 
     function renderHistorial() {
-      document.getElementById("histSub").textContent = `${state.cortes.length} cierres mensuales guardados${ROOM_ID && sbClient ? ` en sala "${ROOM_ID}"` : " localmente en tu navegador"}.`;
+      document.getElementById("histSub").textContent = `${state.cortes.length} cierres mensuales guardados${activeWorkspaceId && sbClient ? ` en la nube` : " localmente en tu navegador"}.`;
       document.getElementById("tbodyHistorial").innerHTML = state.cortes.map(c => {
         const m = calcularMetricas(c.data);
         return `<tr>
@@ -1361,17 +1606,12 @@
       if (currentTab === "evolucion") renderEvolucion();
     }
 
-    // Arranque
+    // Arranque con Auth
     render();
-    if (ROOM_ID) {
-      document.getElementById("btnRecargarNube").style.display = "inline-block";
-      if (sbClient) {
-        cargarDesdeNube(false);
-      } else {
-        setSyncStatus("Falta configurar Supabase", "warn");
-      }
+    if (sbClient) {
+      iniciarSesionActiva();
     } else {
-      setSyncStatus("Modo local (sin ?room=)", "");
+      setSyncStatus("Falta configurar Supabase", "warn");
     }
   </script>
 </body>
