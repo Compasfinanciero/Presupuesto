@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compás financiero — Organización Compartida con Supabase</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #f3f6f5; --surface: #ffffff; --surface-2: #f8faf9;
+      --text: #0f172a; --muted: #64748b; --border: #e2e8f0;
+      --primary: #0f766e; --primary-soft: #ccfbf1;
+      --ok: #15803d; --ok-bg: #f0fdf4; --ok-border: #bbf7d0;
+      --bad: #b91c1c; --bad-bg: #fef2f2; --bad-border: #fecaca;
+      --warn: #d97706; --blue: #0284c7;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    .topbar {
+      position: sticky; top: 0; z-index: 20; background: var(--surface);
+      border-bottom: 1px solid var(--border); padding: 12px 20px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .brand h1 { margin: 0; font-size: 1.15rem; font-weight: 800; }
+    .brand p { margin: 0; font-size: 0.78rem; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ctrl-box {
+      display: flex; align-items: center; gap: 6px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 0.85rem;
+    }
+    .ctrl-box input, .ctrl-box select {
+      border: none; background: transparent; font-weight: 700; color: var(--text); outline: none;
+    }
+    button {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; font-weight: 600; font-size: 0.85rem; cursor: pointer;
+    }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.danger { color: var(--bad); border-color: var(--bad-border); background: var(--bad-bg); }
+    button.sm { padding: 4px 8px; font-size: 0.78rem; }
+    button.sort-btn.active { background: var(--text); color: #fff; border-color: var(--text); }
+    .sync-badge {
+      font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+    }
+    .sync-badge.ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+    .sync-badge.warn { background: #fffbeb; color: var(--warn); border-color: #fde68a; }
+    .sync-badge.bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad-border); }
+    .tabs {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 0 20px; display: flex; gap: 6px; overflow-x: auto;
+    }
+    .tab {
+      border: none; border-bottom: 3px solid transparent; border-radius: 0;
+      padding: 12px 14px; color: var(--muted); background: transparent; white-space: nowrap;
+    }
+    .tab.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 700; }
+    .container { max-width: 1280px; margin: 0 auto; padding: 20px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; margin-bottom: 16px;
+    }
+    .card-ing { border-left: 5px solid var(--ok); }
+    .card-gas { border-left: 5px solid var(--bad); }
+    .card-title { margin: 0 0 4px; font-size: 1.05rem; font-weight: 800; }
+    .card-title.ing { color: var(--ok); }
+    .card-title.gas { color: var(--bad); }
+    .card-sub { margin: 0 0 14px; font-size: 0.84rem; color: var(--muted); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .kpi.kpi-ing { background: var(--ok-bg); border-color: var(--ok-border); }
+    .kpi.kpi-gas { background: var(--bad-bg); border-color: var(--bad-border); }
+    .kpi small { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 700; }
+    .kpi.kpi-ing small, .kpi.kpi-ing strong { color: var(--ok); }
+    .kpi.kpi-gas small, .kpi.kpi-gas strong { color: var(--bad); }
+    .kpi strong { display: block; font-size: 1.45rem; margin: 6px 0; }
+    .kpi .subline { font-size: 0.78rem; color: var(--muted); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    .pillar { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--surface-2); margin-bottom: 10px; }
+    .bar-bg { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+    .bar-fill { height: 100%; background: var(--primary); transition: width 0.2s ease; }
+    .pillar-slider-wrap { margin: 10px 0 6px; }
+    .pillar-slider-wrap input[type="range"] {
+      width: 100%; accent-color: var(--primary); cursor: pointer; height: 6px;
+    }
+    .pillar-slider-labels {
+      display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--muted); margin-top: 2px;
+    }
+    .cat-acc { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 10px; overflow: hidden; background: var(--surface); }
+    .cat-hdr {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 12px 14px; background: var(--bad-bg); border-bottom: 1px solid var(--bad-border); cursor: pointer; font-weight: 700;
+    }
+    .cat-hdr-right { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .cat-hdr .sub-amt { color: var(--bad); }
+    .cat-body { padding: 10px 14px; display: none; }
+    .cat-acc.open .cat-body { display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: middle; }
+    th:first-child, td:first-child { text-align: left; }
+    td input[type="number"] { width: 112px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; text-align: right; }
+    td input.name-input {
+      width: 100%; min-width: 180px; padding: 5px 8px; border: 1px solid transparent;
+      border-radius: 6px; background: transparent; font-weight: 600; color: var(--text);
+    }
+    td input.name-input:hover, td input.name-input:focus {
+      border-color: var(--primary); background: #fff; outline: none;
+    }
+    td select.cat-move {
+      max-width: 165px; padding: 4px 6px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 0.78rem; background: var(--surface-2); color: var(--text);
+    }
+    .row-ing td:nth-child(4) { color: var(--ok); font-weight: 700; }
+    .row-gas td:nth-child(4) { color: var(--bad); font-weight: 700; }
+    .row-gas.dragging { opacity: 0.45; background: #fff1f2; }
+    .row-gas.drag-over td { border-top: 2px solid var(--bad); }
+    button.usd-active { background: #0284c7; color: #fff; border-color: #0284c7; }
+    .row-ing.dragging { opacity: 0.45; background: #f0fdf4; }
+    .row-ing.drag-over td { border-top: 2px solid var(--ok); }
+    .ing-body.collapsed { display: none; }
+    .drag-handle {
+      cursor: grab; user-select: none; color: var(--muted);
+      padding: 2px 6px; border-radius: 6px; font-weight: 800; margin-right: 4px;
+    }
+    .drag-handle:active { cursor: grabbing; }
+    .ok { color: var(--ok); font-weight: 700; }
+    .bad { color: var(--bad); font-weight: 700; }
+    .filter-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 16px; margin-bottom: 16px;
+    }
+    .toggle-label {
+      display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+    }
+    .toggle-label input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; }
+    .pill-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .pill-btn.active { background: var(--text); color: #fff; border-color: var(--text); }
+    .legend-list { font-size: 0.85rem; }
+    .legend-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+    .status-toast { font-size: 0.8rem; color: var(--ok); font-weight: 700; }
+    .auth-overlay {
+      position: fixed; inset: 0; z-index: 100; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .auth-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 28px; width: 100%; max-width: 410px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .auth-card h2 { margin: 0 0 6px; font-size: 1.35rem; font-weight: 800; color: var(--primary); }
+    .auth-card p { margin: 0 0 18px; font-size: 0.88rem; color: var(--muted); }
+    .auth-field { margin-bottom: 12px; }
+    .auth-field label { display: block; font-size: 0.8rem; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+    .auth-field input {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 0.92rem; outline: none; background: var(--surface-2);
+    }
+    .auth-field input:focus { border-color: var(--primary); background: #fff; }
+    .auth-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+    .auth-actions button { width: 100%; padding: 10px; font-size: 0.92rem; }
+    .auth-msg { margin-top: 12px; font-size: 0.84rem; font-weight: 600; text-align: center; min-height: 20px; }
+    .auth-msg.err { color: var(--bad); }
+    .auth-msg.ok { color: var(--ok); }
+    .auth-toggle {
+      margin-top: 14px; text-align: center; font-size: 0.82rem; color: var(--muted);
+    }
+    .auth-toggle a { color: var(--primary); font-weight: 700; cursor: pointer; text-decoration: underline; }
+    .admin-box {
+      display: none; align-items: center; gap: 6px; background: #eff6ff;
+      border: 1px solid #bfdbfe; border-radius: 8px; padding: 5px 10px; font-size: 0.82rem; color: #1e40af; font-weight: 700;
+    }
+    .admin-box select {
+      border: none; background: transparent; font-weight: 700; color: #1e3a8a; outline: none; cursor: pointer; max-width: 180px;
+    }
+    .user-pill {
+      display: none; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--muted);
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px;
+    }
+    canvas { max-height: 310px; }
+  </style>
+</head>
+<body>
+  <div id="authOverlay" class="auth-overlay" style="display:none;">
+    <div class="auth-card">
+      <h2>Compás financiero</h2>
+      <p id="authSubtitle">Inicia sesión para acceder a tu presupuesto privado.</p>
+      <form id="authForm" onsubmit="onSubmitAuth(event)">
+        <div class="auth-field" id="authNombreWrap" style="display:none;">
+          <label for="authNombre">Nombre y apellido</label>
+          <input type="text" id="authNombre" placeholder="Ej: Juan Pérez" />
+        </div>
+        <div class="auth-field">
+          <label for="authEmail">Email</label>
+          <input type="email" id="authEmail" required placeholder="tu@email.com" />
+        </div>
+        <div class="auth-field">
+          <label for="authPassword">Contraseña</label>
+          <input type="password" id="authPassword" required minlength="6" placeholder="Mínimo 6 caracteres" />
+        </div>
+        <div class="auth-actions">
+          <button type="submit" class="primary" id="authSubmitBtn">Iniciar sesión</button>
+        </div>
+      </form>
+      <div id="authMsg" class="auth-msg"></div>
+      <div class="auth-toggle">
+        <span id="authToggleText">¿No tienes cuenta?</span>
+        <a onclick="toggleAuthMode()" id="authToggleLink">Crear cuenta</a>
+      </div>
+    </div>
+  </div>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Compás financiero</h1>
+    </div>
+    <div class="controls">
+      <div class="admin-box" id="adminBox">
+        <span>👤 Cliente:</span>
+        <select id="adminClientSelect" onchange="cambiarClienteAdmin(this.value)"></select>
+      </div>
+      <span class="sync-badge" id="syncBadge">Modo local</span>
+      <button class="sm" id="btnRecargarNube" style="display:none;" title="Traer últimos cambios desde Supabase" onclick="cargarDesdeNube(true)">↻ Recargar</button>
+      <button class="sm" id="btnCopiarLink" title="Copiar enlace de la app" onclick="copiarEnlaceSala()">🔗 Copiar enlace</button>
+      <span class="user-pill" id="userPill"></span>
+      <button class="sm" id="btnLogout" style="display:none;" onclick="cerrarSesion()">Salir</button>
+      <div class="ctrl-box">
+        <span>Mes:</span>
+        <input type="month" id="mesActual" onchange="cambiarMesActual()" />
+      </div>
+      <div class="ctrl-box">
+        <span>$ TC:</span>
+        <input type="number" id="tcActual" step="0.01" style="width:82px" onchange="actualizarTC()" />
+        <span>ARS</span>
+      </div>
+      <button type="button" id="btnToggleUSD" onclick="toggleVistaUSD()" title="Convertir todas las visualizaciones a USD al TC del mes">Ver en USD</button>
+      <button class="primary" onclick="guardarCorte()">Guardar corte</button>
+      <span class="status-toast" id="estadoGuardado"></span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="resumen" onclick="setTab('resumen')">Mi Realidad Financiera</button>
+    <button class="tab" data-tab="carga" onclick="setTab('carga')">Carga Intuitiva</button>
+    <button class="tab" data-tab="historial" onclick="setTab('historial')">Historial y Cortes</button>
+    <button class="tab" data-tab="evolucion" onclick="setTab('evolucion')">Evolución y Comparativos</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: MI REALIDAD FINANCIERA -->
+    <section id="tab-resumen" class="tab-panel">
+      <div class="card">
+        <h2 class="card-title" id="resumenTitulo">Resumen Ejecutivo</h2>
+        <p class="card-sub" id="resumenSub"></p>
+        <div class="kpis" id="kpisResumen"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title">Pilares Financieros (Respaldo y Tranquilidad)</h3>
+          <p class="card-sub" id="pilaresSub"></p>
+          <div id="pilaresBox"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Desglose ARS vs USD</h3>
+          <p class="card-sub">Resumen por moneda original antes de conversión.</p>
+          <div id="monedaBox"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title gas">Gastos por Categoría (Total en ARS)</h3>
+          <canvas id="chartResumenCats"></canvas>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Proporción de Gastos (%)</h3>
+          <div id="proporcionBox" class="legend-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CARGA INTUITIVA -->
+    <section id="tab-carga" class="tab-panel" style="display:none;">
+      <div class="filter-bar">
+        <label class="toggle-label">
+          <input type="checkbox" id="chkSoloConValor" onchange="toggleSoloConValor()" />
+          <span>Mostrar solo campos con valores (&gt; 0)</span>
+        </label>
+        <div class="pill-row">
+          <button class="sm" onclick="toggleTodasCategorias(true)">Expandir todo</button>
+          <button class="sm" onclick="toggleTodasCategorias(false)">Colapsar todo</button>
+        </div>
+      </div>
+
+      <div class="card card-ing">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer;" onclick="toggleIngresosCollapse()">
+          <div>
+            <h3 class="card-title ing">▲ Ingresos Mensuales</h3>
+            <p class="card-sub">Edita nombres, arrastra conceptos (⠿), ordena por monto, usa ↑↓ o colapsa.</p>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="sm sort-btn" id="btnOrdenIngresos" onclick="event.stopPropagation(); ordenarIngresosPorMonto();">⇅ Ordenar monto</button>
+            <span class="ok" id="totalIngresosHeader"></span>
+          </div>
+        </div>
+        <div id="ingresosBody" class="ing-body">
+          <div style="overflow-x:auto;">
+            <table>
+              <thead><tr><th>Concepto (editable)</th><th>Pesos (ARS)</th><th>Dólares (USD)</th><th id="thIngTotal">Total en ARS</th><th>Orden / Acción</th></tr></thead>
+              <tbody id="tbodyIngresos"></tbody>
+            </table>
+          </div>
+          <button class="sm" style="margin-top:8px;" onclick="agregarIngreso()">+ Agregar concepto de ingreso</button>
+        </div>
+      </div>
+
+      <div class="card card-gas">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 class="card-title gas">▼ Gastos por Categoría</h3>
+            <p class="card-sub">Edita nombres, arrastra conceptos (⠿) dentro de la categoría, ordena por monto, usa ↑↓ o reclasifica.</p>
+          </div>
+          <span class="bad" id="totalGastosHeader"></span>
+        </div>
+        <div id="categoriasBox"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title ing">Activos</h3>
+          <table><thead><tr><th>Concepto (editable)</th><th>ARS</th><th>USD</th><th>Orden</th></tr></thead><tbody id="tbodyActivos"></tbody></table>
+          <button class="sm" style="margin-top:8px;" onclick="agregarPatrimonio('activos')">+ Agregar activo</button>
+        </div>
+        <div class="card">
+          <h3 class="card-title gas">Deudas</h3>
+          <table><thead><tr><th>Concepto (editable)</th><th>ARS</th><th>USD</th><th>Orden</th></tr></thead><tbody id="tbodyDeudas"></tbody></table>
+          <button class="sm" style="margin-top:8px;" onclick="agregarPatrimonio('deudas')">+ Agregar deuda</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HISTORIAL Y CORTES -->
+    <section id="tab-historial" class="tab-panel" style="display:none;">
+      <div class="card">
+        <h3 class="card-title">Historial y Cortes Mensuales</h3>
+        <p class="card-sub" id="histSub"></p>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Mes</th><th>TC</th><th class="ok">Ingresos (ARS)</th><th class="bad">Gastos (ARS)</th>
+                <th>Excedente</th><th>% Ahorro</th><th>Patrimonio Neto</th><th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyHistorial"></tbody>
+          </table>
+        </div>
+        <div class="pill-row" style="margin-top:14px;">
+          <button onclick="exportarCSV()">Exportar CSV</button>
+          <button onclick="exportarJSON()">Respaldo JSON</button>
+          <button onclick="document.getElementById('inputJSON').click()">Importar JSON</button>
+          <input type="file" id="inputJSON" accept=".json" style="display:none" onchange="importarJSON(event)" />
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: EVOLUCIÓN Y COMPARATIVOS -->
+    <section id="tab-evolucion" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h3 class="card-title">Evolución Mensual: Ingresos vs Gastos vs Excedente</h3>
+            <p class="card-sub">Seguimiento histórico de tus flujos mensuales.</p>
+          </div>
+          <div class="pill-row">
+            <button class="pill-btn active" data-modo="TODO" onclick="setModoFlujo('TODO')">Todo en ARS</button>
+            <button class="pill-btn" data-modo="ARS" onclick="setModoFlujo('ARS')">Solo ARS</button>
+            <button class="pill-btn" data-modo="USD" onclick="setModoFlujo('USD')">Solo USD</button>
+          </div>
+        </div>
+        <canvas id="chartFlujoHist"></canvas>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title">Evolución del Patrimonio Neto</h3>
+          <p class="card-sub">Activos totales vs Deudas vs Patrimonio Neto (en ARS).</p>
+          <canvas id="chartPatHist"></canvas>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Evolución del % de Ahorro Mensual</h3>
+          <p class="card-sub">Porcentaje de tus ingresos que se convierte en ahorro.</p>
+          <canvas id="chartAhorroHist"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h3 class="card-title">Comparativo por Categoría de Gasto</h3>
+            <p class="card-sub">Compará el gasto en ARS entre dos cierres mensuales.</p>
+          </div>
+          <div class="pill-row">
+            <select id="compA" onchange="renderComparativo()"></select>
+            <span>vs</span>
+            <select id="compB" onchange="renderComparativo()"></select>
+          </div>
+        </div>
+        <canvas id="chartCompCats"></canvas>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. CONFIGURACIÓN DE SUPABASE (Reemplaza estos valores con tu proyecto)
+    // =========================================================================
+    const SUPABASE_URL = "https://nodlpindmdcohowbgnro.supabase.co";
+	const SUPABASE_ANON_KEY = "sb_publishable_Cys9fnJ6YLKiYF2iJK5C8A_ykFk-3b3";
+    const SUPABASE_TABLE = "workspaces"
+
+    // Obtener ?room=ID desde la URL
+    const isSupabaseConfigured =
+      SUPABASE_URL.startsWith("https://") &&
+      !SUPABASE_URL.includes("TU_PROYECTO") &&
+      SUPABASE_ANON_KEY &&
+      !SUPABASE_ANON_KEY.includes("TU_ANON_KEY") &&
+      typeof window.supabase !== "undefined";
+
+    const sbClient = isSupabaseConfigured
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+      : null;
+
+    let currentUser = null;
+    let currentProfile = null;
+    let isAdmin = false;
+    let activeWorkspaceId = null; // ID en workspaces (uuid o 'Presupuesto')
+    let activeOwnerId = null;     // owner_id del workspace actualmente abierto
+    let adminWorkspaces = [];
+    let authMode = "login";
+    let syncTimer = null;
+
+    const getStorageKey = () => activeWorkspaceId ? `compas_fin_${activeWorkspaceId}` : "moni_finanzas_v4_state";
+
+    function setSyncStatus(text, cls = "") {
+      const badge = document.getElementById("syncBadge");
+      if (!badge) return;
+      badge.textContent = text;
+      badge.className = "sync-badge" + (cls ? " " + cls : "");
+    }
+
+    // =========================================================================
+    // 2. DEFINICIONES Y ESTADO INICIAL
+    // =========================================================================
+    const INGRESOS_DEF = [
+      "Sueldos","Ingresos autonomos","Ingresos informales","Franquicias",
+      "Rentas de inmuebles","Dividendos","Intereses","Otros"
+    ];
+
+    const CATEGORIAS_DEF = [
+      { nombre: "1. Hogar", corta: "Hogar", conceptos: [
+        "Alquileres o Hipoteca","Expensas","Impuestos sobre la vivienda",
+        "Equipamiento (TV, Heladera, Electrodomesticos)","Mantenimiento /Reparaciones",
+        "Luz","Gas","Agua","Tasas municipales (ABL, barrido y limpieza, etc)",
+        "Internet/Telefono","Otros","Servicio domestico/Limpieza","Apoyo al hogar",
+        "Cuidado de niños","Cuidado de ancianos"
+      ]},
+      { nombre: "2. Movilidad y Transporte", corta: "Movilidad", conceptos: [
+        "Subte","Tren","Taxi/Remis/Uber/Cabify","Colectivo","Nafta/Gasoil/Gas",
+        "Patente","Peajes","VTV","Reparaciones / Mantenimiento","Cochera / Estacionamientos"
+      ]},
+      { nombre: "3. Alimentacion y Disfrute", corta: "Alimentacion", conceptos: [
+        "Supermercado/Almacen/Verduleria/Dietetica","Delivery",
+        "Almuerzos /Cenas/ Salidas/ Comida fuera de casa","Mimos"
+      ]},
+      { nombre: "4. Salud y Bienestar", corta: "Salud", conceptos: [
+        "Obra social","Tratamientos","Estética","Medicamentos","Gimnasio/Yoga"
+      ]},
+      { nombre: "5. Esparcimiento y Ocio", corta: "Esparcimiento", conceptos: [
+        "Cine","Teatro","Recitales","Otros","Streaming","Páginas web","Celular"
+      ]},
+      { nombre: "6. Crecimiento y Desarrollo", corta: "Crecimiento", conceptos: [
+        "Matricula y cuota (Colegios, Universidad, etc)",
+        "Cursos /Talleres /Conferencias/Formaciones","Posgrados"
+      ]},
+      { nombre: "7. Impuestos y Actividad Profesional", corta: "Impuestos", conceptos: [
+        "Monotributo","Ganancias","Bienes Personales","Ingresos Brutos",
+        "Tasas municipales sobre ingresos",
+        "Aportes a Consejos Profesionales (Matricula, Caja Previsional, etc)",
+        "Páginas web / Herramientas de trabajo/ sistemas/Errepar, etc",
+        "Otros profesionales","Otros"
+      ]},
+      { nombre: "8. Compromisos Financieros y Proteccion", corta: "Compromisos", conceptos: [
+        "Capital","Intereses","Alarmas","Vida","Vivienda","Automotores","Otros"
+      ]}
+    ];
+
+    const ACTIVOS_DEF = [
+      "Efectivo","Cuantas Bancarias","Títulos liquidos.","Acciones",
+      "Automotores","Inmuebles","Otros"
+    ];
+    const DEUDAS_DEF = [
+      "Prestamos personales","Prestamos hipotecarios","Prestamos con familiares",
+      "Deudas tributarias","Otras"
+    ];
+
+    function normList(val, defNames) {
+      if (Array.isArray(val)) return val;
+      if (val && typeof val === "object") {
+        return Object.entries(val).map(([concepto, v]) => ({ concepto, ars: +v.ars || 0, usd: +v.usd || 0 }));
+      }
+      return defNames.map(c => ({ concepto: c, ars: 0, usd: 0 }));
+    }
+
+    function crearPlantillaMes(tc = 1400) {
+      const gastos = {};
+      CATEGORIAS_DEF.forEach(cat => {
+        gastos[cat.nombre] = cat.conceptos.map(c => ({ concepto: c, ars: 0, usd: 0 }));
+      });
+      return {
+        tc,
+        ingresos: INGRESOS_DEF.map(c => ({ concepto: c, ars: 0, usd: 0 })),
+        gastos,
+        activos: ACTIVOS_DEF.map(c => ({ concepto: c, ars: 0, usd: 0 })),
+        deudas: DEUDAS_DEF.map(c => ({ concepto: c, ars: 0, usd: 0 }))
+      };
+    }
+
+    function seedDatosReales() {
+      const base = crearPlantillaMes(1400);
+      const setI = (c, ars, usd) => {
+        const x = base.ingresos.find(i => i.concepto === c);
+        if (x) { x.ars = ars; x.usd = usd; }
+      };
+      setI("Sueldos", 5883780, 0);
+      setI("Ingresos autonomos", 1435000, 0);
+      setI("Otros", 139440, 0);
+
+      const setG = (cat, concepto, ars, usd) => {
+        const item = base.gastos[cat].find(x => x.concepto === concepto);
+        if (item) { item.ars = ars; item.usd = usd; }
+      };
+      setG("1. Hogar", "Alquileres o Hipoteca", 0, 500);
+      setG("1. Hogar", "Expensas", 321542, 0);
+      setG("1. Hogar", "Luz", 67946.5, 0);
+      setG("1. Hogar", "Gas", 36283, 0);
+      setG("1. Hogar", "Agua", 25112, 0);
+      setG("1. Hogar", "Tasas municipales (ABL, barrido y limpieza, etc)", 25700, 0);
+      setG("1. Hogar", "Internet/Telefono", 52300, 0);
+      setG("1. Hogar", "Otros", 173126, 0);
+      setG("1. Hogar", "Apoyo al hogar", 1428000, 0);
+      setG("3. Alimentacion y Disfrute", "Supermercado/Almacen/Verduleria/Dietetica", 49017.6, 0);
+      setG("4. Salud y Bienestar", "Obra social", 246969, 0);
+      setG("4. Salud y Bienestar", "Tratamientos", 256000, 0);
+      setG("4. Salud y Bienestar", "Gimnasio/Yoga", 68000, 0);
+      setG("7. Impuestos y Actividad Profesional", "Monotributo", 11000, 0);
+      setG("7. Impuestos y Actividad Profesional", "Páginas web / Herramientas de trabajo/ sistemas/Errepar, etc", 20000, 0);
+      setG("8. Compromisos Financieros y Proteccion", "Capital", 3320000, 0);
+      setG("8. Compromisos Financieros y Proteccion", "Alarmas", 102517, 0);
+
+      const actEf = base.activos.find(x => x.concepto === "Efectivo");
+      if (actEf) { actEf.ars = 3300000; actEf.usd = 5300; }
+      const deuOt = base.deudas.find(x => x.concepto === "Otras");
+      if (deuOt) { deuOt.ars = 3320000; deuOt.usd = 0; }
+
+      const nov = JSON.parse(JSON.stringify(base));
+      const dic = JSON.parse(JSON.stringify(base));
+      return {
+        mesActual: "2026-12",
+        modoFlujo: "TODO",
+        soloConValor: false,
+        pilarMeses: 12,
+        ordenCategorias: {},
+        borrador: dic,
+        cortes: [
+          { mes: "2026-11", data: nov },
+          { mes: "2026-12", data: dic }
+        ]
+      };
+    }
+
+    function normalizeData(d) {
+      d.ingresos = normList(d.ingresos, INGRESOS_DEF);
+      d.activos = normList(d.activos, ACTIVOS_DEF);
+      d.deudas = normList(d.deudas, DEUDAS_DEF);
+      return d;
+    }
+
+    let state = JSON.parse(localStorage.getItem("moni_finanzas_v4_state") || "null") || seedDatosReales();
+    state.ordenCategorias = state.ordenCategorias || {};
+    state.vistaUSD = !!state.vistaUSD;
+    state.ingresosColapsados = !!state.ingresosColapsados;
+    state.ordenIngresos = state.ordenIngresos || null;
+    state.borrador = normalizeData(state.borrador);
+    state.cortes.forEach(c => c.data = normalizeData(c.data));
+
+    let charts = {};
+    let currentTab = "resumen";
+
+    // =========================================================================
+    // 3. SINCRONIZACIÓN LOCAL + SUPABASE
+    // =========================================================================
+    function toggleAuthMode() {
+      authMode = authMode === "login" ? "signup" : "login";
+      const isSignup = authMode === "signup";
+      document.getElementById("authNombreWrap").style.display = isSignup ? "block" : "none";
+      document.getElementById("authSubmitBtn").textContent = isSignup ? "Crear cuenta" : "Iniciar sesión";
+      document.getElementById("authSubtitle").textContent = isSignup
+        ? "Crea tu cuenta para guardar tu presupuesto de forma privada."
+        : "Inicia sesión para acceder a tu presupuesto privado.";
+      document.getElementById("authToggleText").textContent = isSignup ? "¿Ya tienes cuenta?" : "¿No tienes cuenta?";
+      document.getElementById("authToggleLink").textContent = isSignup ? "Iniciar sesión" : "Crear cuenta";
+      const msg = document.getElementById("authMsg");
+      msg.textContent = "";
+      msg.className = "auth-msg";
+    }
+
+    async function onSubmitAuth(e) {
+      e.preventDefault();
+      if (!sbClient) return;
+      const email = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const nombre = document.getElementById("authNombre").value.trim();
+      const msg = document.getElementById("authMsg");
+      const btn = document.getElementById("authSubmitBtn");
+      msg.textContent = "";
+      msg.className = "auth-msg";
+      btn.disabled = true;
+
+      try {
+        if (authMode === "login") {
+          const { error } = await sbClient.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+        } else {
+          const { data, error } = await sbClient.auth.signUp({
+            email,
+            password,
+            options: { data: { nombre: nombre || email.split("@")[0] } }
+          });
+          if (error) throw error;
+          if (!data.session) {
+            msg.textContent = "Cuenta creada. Revisa tu email para confirmarla o inicia sesión.";
+            msg.className = "auth-msg ok";
+            btn.disabled = false;
+            return;
+          }
+        }
+        await iniciarSesionActiva();
+      } catch (err) {
+        msg.textContent = err.message || "Error de autenticación.";
+        msg.className = "auth-msg err";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function cerrarSesion() {
+      if (!sbClient) return;
+      await sbClient.auth.signOut();
+      currentUser = null;
+      currentProfile = null;
+      isAdmin = false;
+      activeWorkspaceId = null;
+      activeOwnerId = null;
+      adminWorkspaces = [];
+      document.getElementById("adminBox").style.display = "none";
+      document.getElementById("userPill").style.display = "none";
+      document.getElementById("btnLogout").style.display = "none";
+      document.getElementById("btnRecargarNube").style.display = "none";
+      document.getElementById("authOverlay").style.display = "flex";
+      setSyncStatus("Sesión cerrada", "");
+    }
+
+    async function iniciarSesionActiva() {
+      if (!sbClient) return;
+      const { data: { session } } = await sbClient.auth.getSession();
+      if (!session || !session.user) {
+        document.getElementById("authOverlay").style.display = "flex";
+        return;
+      }
+
+      currentUser = session.user;
+      document.getElementById("authOverlay").style.display = "none";
+      document.getElementById("btnLogout").style.display = "inline-block";
+      document.getElementById("btnRecargarNube").style.display = "inline-block";
+
+      // Leer perfil y rol desde public.profiles
+      const { data: prof } = await sbClient
+        .from("profiles")
+        .select("id, email, nombre, rol")
+        .eq("id", currentUser.id)
+        .maybeSingle();
+
+      currentProfile = prof || { id: currentUser.id, email: currentUser.email, nombre: currentUser.email, rol: "cliente" };
+      isAdmin = currentProfile.rol === "admin";
+
+      const pill = document.getElementById("userPill");
+      pill.style.display = "inline-flex";
+      pill.textContent = `${isAdmin ? "Admin" : "Cliente"}: ${currentProfile.nombre || currentProfile.email}`;
+
+      if (isAdmin) {
+        await cargarListaClientesAdmin();
+      } else {
+        document.getElementById("adminBox").style.display = "none";
+        activeWorkspaceId = currentUser.id;
+        activeOwnerId = currentUser.id;
+        await cargarDesdeNube(false);
+      }
+    }
+
+    async function cargarListaClientesAdmin() {
+      try {
+        const [{ data: profiles }, { data: workspaces }] = await Promise.all([
+          sbClient.from("profiles").select("id, email, nombre, rol").order("nombre"),
+          sbClient.from(SUPABASE_TABLE).select("id, owner_id, nombre_cliente, updated_at")
+        ]);
+
+        const profMap = {};
+        (profiles || []).forEach(p => profMap[p.id] = p);
+
+        adminWorkspaces = (workspaces || []).map(w => {
+          const p = w.owner_id ? profMap[w.owner_id] : null;
+          const label = w.nombre_cliente || (p ? `${p.nombre || p.email} (${p.rol})` : w.id);
+          return { id: w.id, owner_id: w.owner_id || currentUser.id, label };
+        });
+
+        // Asegurar que el admin tenga también su propio espacio en el selector
+        if (!adminWorkspaces.some(w => w.id === currentUser.id)) {
+          adminWorkspaces.unshift({
+            id: currentUser.id,
+            owner_id: currentUser.id,
+            label: `${currentProfile.nombre || currentProfile.email} (mi presupuesto)`
+          });
+        }
+
+        const sel = document.getElementById("adminClientSelect");
+        sel.innerHTML = adminWorkspaces.map(w =>
+          `<option value="${escAttr(w.id)}">${escAttr(w.label)}</option>`
+        ).join("");
+        document.getElementById("adminBox").style.display = "inline-flex";
+
+        const chosen = activeWorkspaceId && adminWorkspaces.some(w => w.id === activeWorkspaceId)
+          ? activeWorkspaceId
+          : adminWorkspaces[0].id;
+        sel.value = chosen;
+        const meta = adminWorkspaces.find(w => w.id === chosen);
+        activeWorkspaceId = meta.id;
+        activeOwnerId = meta.owner_id;
+        await cargarDesdeNube(false);
+      } catch (err) {
+        console.error("Error cargando lista de clientes:", err);
+        setSyncStatus("Error cargando clientes", "bad");
+      }
+    }
+
+    async function cambiarClienteAdmin(wsId) {
+      const meta = adminWorkspaces.find(w => w.id === wsId);
+      if (!meta) return;
+      activeWorkspaceId = meta.id;
+      activeOwnerId = meta.owner_id;
+      await cargarDesdeNube(true);
+    }
+
+    function persist(skipCloud = false) {
+      localStorage.setItem(getStorageKey(), JSON.stringify(state));
+      if (!skipCloud && sbClient && currentUser && activeWorkspaceId) {
+        setSyncStatus("Guardando…", "warn");
+        clearTimeout(syncTimer);
+        syncTimer = setTimeout(() => guardarEnNube(), 600);
+      }
+    }
+
+    async function guardarEnNube() {
+      if (!sbClient || !currentUser || !activeWorkspaceId) return;
+      try {
+        const { error } = await sbClient
+          .from(SUPABASE_TABLE)
+          .upsert({
+            id: activeWorkspaceId,
+            owner_id: activeOwnerId || currentUser.id,
+            nombre_cliente: (activeOwnerId === currentUser.id)
+              ? (currentProfile?.nombre || currentUser.email)
+              : undefined,
+            state_json: state,
+            updated_at: new Date().toISOString()
+          });
+        if (error) throw error;
+        const hora = new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+        setSyncStatus(`Sincronizado (${hora})`, "ok");
+      } catch (err) {
+        console.error("Error guardando en Supabase:", err);
+        setSyncStatus("Error al guardar en nube", "bad");
+      }
+    }
+
+    async function cargarDesdeNube(mostrarToast = false) {
+      if (!sbClient || !currentUser || !activeWorkspaceId) return;
+      setSyncStatus("Cargando nube…", "warn");
+      try {
+        const { data, error } = await sbClient
+          .from(SUPABASE_TABLE)
+          .select("state_json, updated_at, owner_id")
+          .eq("id", activeWorkspaceId)
+          .maybeSingle();
+
+        if (error) throw error;
+
+        if (data && data.state_json) {
+          const parsed = data.state_json;
+          parsed.borrador = normalizeData(parsed.borrador);
+          parsed.cortes.forEach(c => c.data = normalizeData(c.data));
+          parsed.ordenCategorias = parsed.ordenCategorias || {};
+          state = parsed;
+          localStorage.setItem(getStorageKey(), JSON.stringify(state));
+          render();
+          const hora = data.updated_at
+            ? new Date(data.updated_at).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })
+            : "";
+          setSyncStatus(hora ? `Sincronizado (${hora})` : "Sincronizado", "ok");
+          if (mostrarToast) {
+            const toast = document.getElementById("estadoGuardado");
+            toast.textContent = "Datos actualizados desde la nube";
+            setTimeout(() => toast.textContent = "", 2500);
+          }
+        } else {
+          // Usuario nuevo: inicializamos su propio espacio con la plantilla base en 0
+          state = {
+            mesActual: new Date().toISOString().slice(0, 7),
+            modoFlujo: "TODO",
+            soloConValor: false,
+            pilarMeses: 12,
+            ordenCategorias: {},
+            vistaUSD: false,
+            ingresosColapsados: false,
+            ordenIngresos: null,
+            borrador: crearPlantillaMes(1400),
+            cortes: []
+          };
+          render();
+          await guardarEnNube();
+        }
+      } catch (err) {
+        console.error("Error cargando desde Supabase:", err);
+        setSyncStatus("Sin conexión a nube (local)", "bad");
+      }
+    }
+
+    function copiarEnlaceSala() {
+      const link = window.location.origin + window.location.pathname;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(() => {
+          const toast = document.getElementById("estadoGuardado");
+          toast.textContent = "Enlace copiado";
+          setTimeout(() => toast.textContent = "", 2500);
+        }).catch(() => prompt("Copia este enlace:", link));
+      } else {
+        prompt("Copia este enlace:", link);
+      }
+    }
+
+    // =========================================================================
+    // 4. CÁLCULOS Y UI
+    // =========================================================================
+    function fmtARS(n) {
+      return "$ " + Number(n || 0).toLocaleString("es-AR", { maximumFractionDigits: 0 });
+    }
+    function fmtUSD(n) {
+      return "US$ " + Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    }
+    function getTCActual() {
+      const tc = Number(state.borrador?.tc);
+      return tc > 0 ? tc : 1400;
+    }
+    function fmtVista(arsAmount, tcOverride = null) {
+      const tc = tcOverride && tcOverride > 0 ? tcOverride : getTCActual();
+      if (state.vistaUSD) {
+        return "US$ " + (Number(arsAmount || 0) / tc).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+      }
+      return fmtARS(arsAmount);
+    }
+    function valVista(arsAmount, tcOverride = null) {
+      const tc = tcOverride && tcOverride > 0 ? tcOverride : getTCActual();
+      return state.vistaUSD ? (Number(arsAmount || 0) / tc) : Number(arsAmount || 0);
+    }
+    function toggleVistaUSD() {
+      state.vistaUSD = !state.vistaUSD;
+      persist();
+      render();
+    }
+    function escAttr(s) {
+      return String(s || "").replace(/"/g, "&quot;");
+    }
+
+    function calcularMetricas(data) {
+      const tc = Number(data.tc) > 0 ? Number(data.tc) : 1400;
+      let ingARS = 0, ingUSD = 0;
+      normList(data.ingresos, INGRESOS_DEF).forEach(v => { ingARS += Number(v.ars) || 0; ingUSD += Number(v.usd) || 0; });
+
+      let gasARS = 0, gasUSD = 0;
+      const porCatARS = {};
+      CATEGORIAS_DEF.forEach(cat => {
+        let cARS = 0, cUSD = 0;
+        (data.gastos[cat.nombre] || []).forEach(item => {
+          cARS += Number(item.ars) || 0;
+          cUSD += Number(item.usd) || 0;
+        });
+        gasARS += cARS; gasUSD += cUSD;
+        porCatARS[cat.nombre] = cARS + cUSD * tc;
+      });
+
+      let actARS = 0, actUSD = 0;
+      normList(data.activos, ACTIVOS_DEF).forEach(v => { actARS += Number(v.ars) || 0; actUSD += Number(v.usd) || 0; });
+      let deuARS = 0, deuUSD = 0;
+      normList(data.deudas, DEUDAS_DEF).forEach(v => { deuARS += Number(v.ars) || 0; deuUSD += Number(v.usd) || 0; });
+
+      const ingTotalARS = ingARS + ingUSD * tc;
+      const gasTotalARS = gasARS + gasUSD * tc;
+      const excARS = ingTotalARS - gasTotalARS;
+      const pctAhorro = ingTotalARS > 0 ? (excARS / ingTotalARS) * 100 : 0;
+      const actTotalARS = actARS + actUSD * tc;
+      const deuTotalARS = deuARS + deuUSD * tc;
+      const patNetoARS = actTotalARS - deuTotalARS;
+
+      return {
+        tc, ingARS, ingUSD, ingTotalARS, gasARS, gasUSD, gasTotalARS,
+        excARS, pctAhorro, actARS, actUSD, actTotalARS, deuARS, deuUSD, deuTotalARS,
+        patNetoARS, porCatARS
+      };
+    }
+
+    function setTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".tab-panel").forEach(p => p.style.display = "none");
+      document.getElementById("tab-" + tab).style.display = "block";
+      render();
+    }
+
+    function toggleSoloConValor() {
+      state.soloConValor = document.getElementById("chkSoloConValor").checked;
+      persist();
+      renderCarga();
+    }
+
+    function cambiarMesActual() {
+      state.mesActual = document.getElementById("mesActual").value || "2026-12";
+      const existente = state.cortes.find(c => c.mes === state.mesActual);
+      if (existente) state.borrador = JSON.parse(JSON.stringify(existente.data));
+      document.getElementById("tcActual").value = state.borrador.tc;
+      persist();
+      render();
+    }
+
+    function actualizarTC() {
+      state.borrador.tc = Number(document.getElementById("tcActual").value) || 1400;
+      persist();
+      render();
+    }
+
+    function guardarCorte() {
+      const mes = state.mesActual;
+      const idx = state.cortes.findIndex(c => c.mes === mes);
+      if (idx >= 0 && !confirm(`El mes ${mes} ya existe en el historial. ¿Deseas reemplazarlo?`)) return;
+      const copia = JSON.parse(JSON.stringify(state.borrador));
+      if (idx >= 0) state.cortes[idx].data = copia;
+      else state.cortes.push({ mes, data: copia });
+      state.cortes.sort((a, b) => a.mes.localeCompare(b.mes));
+      persist();
+      const toast = document.getElementById("estadoGuardado");
+      toast.textContent = `Corte ${mes} guardado`;
+      setTimeout(() => toast.textContent = "", 2500);
+      render();
+    }
+
+    function cargarCorteEnCurso(mes) {
+      const found = state.cortes.find(c => c.mes === mes);
+      if (!found) return;
+      state.mesActual = mes;
+      state.borrador = JSON.parse(JSON.stringify(found.data));
+      persist();
+      setTab("carga");
+    }
+
+    function borrarCorte(mes) {
+      if (!confirm(`¿Borrar el corte ${mes}?`)) return;
+      state.cortes = state.cortes.filter(c => c.mes !== mes);
+      persist();
+      render();
+    }
+
+    function setModoFlujo(modo) {
+      state.modoFlujo = modo;
+      document.querySelectorAll(".pill-btn").forEach(b => b.classList.toggle("active", b.dataset.modo === modo));
+      persist();
+      renderEvolucion();
+    }
+
+    function toggleIngresosCollapse(forceState) {
+      const body = document.getElementById("ingresosBody");
+      if (!body) return;
+      const shouldCollapse = typeof forceState === "boolean" ? forceState : !body.classList.contains("collapsed");
+      body.classList.toggle("collapsed", shouldCollapse);
+      state.ingresosColapsados = shouldCollapse;
+      persist();
+    }
+
+    function toggleTodasCategorias(abrir) {
+      document.querySelectorAll(".cat-acc").forEach(el => el.classList.toggle("open", abrir));
+      toggleIngresosCollapse(!abrir);
+    }
+
+    function agregarIngreso() {
+      const nombre = prompt("Nombre del nuevo concepto de ingreso:");
+      if (!nombre || !nombre.trim()) return;
+      state.borrador.ingresos.push({ concepto: nombre.trim(), ars: 0, usd: 0 });
+      persist(); renderCarga();
+    }
+
+    function agregarPatrimonio(tipo) {
+      const nombre = prompt(`Nombre del nuevo concepto en ${tipo}:`);
+      if (!nombre || !nombre.trim()) return;
+      state.borrador[tipo].push({ concepto: nombre.trim(), ars: 0, usd: 0 });
+      persist(); renderCarga();
+    }
+
+    function agregarConcepto(catNombre) {
+      const nombre = prompt("Nombre del nuevo concepto:");
+      if (!nombre || !nombre.trim()) return;
+      state.borrador.gastos[catNombre].push({ concepto: nombre.trim(), ars: 0, usd: 0 });
+      persist(); renderCarga();
+    }
+
+    function moverItemArray(arr, idx, delta) {
+      const target = idx + delta;
+      if (target < 0 || target >= arr.length) return;
+      [arr[idx], arr[target]] = [arr[target], arr[idx]];
+      persist(); renderCarga();
+    }
+
+    function ordenarCategoriaPorMonto(catNombre) {
+      const items = state.borrador.gastos[catNombre];
+      if (!Array.isArray(items) || items.length < 2) return;
+      const tc = Number(state.borrador.tc) || 1400;
+      const actual = state.ordenCategorias[catNombre] || null;
+      const dir = actual === "desc" ? "asc" : "desc";
+
+      items.sort((a, b) => {
+        const totA = (+a.ars || 0) + (+a.usd || 0) * tc;
+        const totB = (+b.ars || 0) + (+b.usd || 0) * tc;
+        if (totA !== totB) return dir === "desc" ? totB - totA : totA - totB;
+        return String(a.concepto || "").localeCompare(String(b.concepto || ""), "es");
+      });
+
+      state.ordenCategorias[catNombre] = dir;
+      persist();
+      renderCarga();
+    }
+
+    function reclasificarGasto(catOrigen, idx, catDestino) {
+      if (!catDestino || catOrigen === catDestino) return;
+      const [item] = state.borrador.gastos[catOrigen].splice(idx, 1);
+      if (item) {
+        if (!state.borrador.gastos[catDestino]) state.borrador.gastos[catDestino] = [];
+        state.borrador.gastos[catDestino].push(item);
+        persist();
+        renderCarga();
+      }
+    }
+
+    function eliminarItemArray(arr, idx) {
+      if (!confirm("¿Eliminar este concepto?")) return;
+      arr.splice(idx, 1);
+      persist(); renderCarga();
+    }
+
+    const PALETA_GASTOS = [
+      "#dc2626", "#ea580c", "#d97706", "#ca8a04", "#65a30d",
+      "#0d9488", "#0284c7", "#2563eb", "#4f46e5", "#7c3aed",
+      "#c026d3", "#db2777", "#e11d48", "#475569", "#78716c"
+    ];
+    let dragGastoCtx = null;
+
+    function limpiarEstilosDrag() {
+      document.querySelectorAll("#categoriasBox tr.row-gas").forEach(r => {
+        r.classList.remove("dragging", "drag-over");
+      });
+    }
+
+    function onDragStartGasto(e, tr) {
+      const cat = tr.dataset.cat;
+      const idx = Number(tr.dataset.idx);
+      dragGastoCtx = { cat, idx };
+      tr.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", JSON.stringify(dragGastoCtx));
+      }
+    }
+
+    function onDragOverGasto(e, tr) {
+      if (!dragGastoCtx) return;
+      if (tr.dataset.cat !== dragGastoCtx.cat) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      document.querySelectorAll("#categoriasBox tr.row-gas.drag-over").forEach(r => {
+        if (r !== tr) r.classList.remove("drag-over");
+      });
+      tr.classList.add("drag-over");
+    }
+
+    function onDropGasto(e, tr) {
+      e.preventDefault();
+      let ctx = dragGastoCtx;
+      if (!ctx && e.dataTransfer) {
+        try { ctx = JSON.parse(e.dataTransfer.getData("text/plain")); } catch {}
+      }
+      const targetCat = tr.dataset.cat;
+      const targetIdx = Number(tr.dataset.idx);
+      limpiarEstilosDrag();
+      dragGastoCtx = null;
+      if (!ctx || ctx.cat !== targetCat || ctx.idx === targetIdx) return;
+
+      const arr = state.borrador.gastos[targetCat];
+      if (!Array.isArray(arr)) return;
+      const [moved] = arr.splice(ctx.idx, 1);
+      if (!moved) return;
+      const insertAt = ctx.idx < targetIdx ? targetIdx : targetIdx;
+      arr.splice(insertAt, 0, moved);
+      delete state.ordenCategorias[targetCat];
+      persist();
+      renderCarga();
+    }
+
+    function onDragEndGasto() {
+      limpiarEstilosDrag();
+      dragGastoCtx = null;
+    }
+
+    let dragIngresoIdx = null;
+    function limpiarEstilosDragIngreso() {
+      document.querySelectorAll("#tbodyIngresos tr.row-ing").forEach(r => {
+        r.classList.remove("dragging", "drag-over");
+      });
+    }
+    function onDragStartIngreso(e, tr) {
+      dragIngresoIdx = Number(tr.dataset.idx);
+      tr.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(dragIngresoIdx));
+      }
+    }
+    function onDragOverIngreso(e, tr) {
+      if (dragIngresoIdx === null) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      document.querySelectorAll("#tbodyIngresos tr.row-ing.drag-over").forEach(r => {
+        if (r !== tr) r.classList.remove("drag-over");
+      });
+      tr.classList.add("drag-over");
+    }
+    function onDropIngreso(e, tr) {
+      e.preventDefault();
+      let fromIdx = dragIngresoIdx;
+      if (fromIdx === null && e.dataTransfer) {
+        const parsed = Number(e.dataTransfer.getData("text/plain"));
+        if (!Number.isNaN(parsed)) fromIdx = parsed;
+      }
+      const toIdx = Number(tr.dataset.idx);
+      limpiarEstilosDragIngreso();
+      dragIngresoIdx = null;
+      if (fromIdx === null || fromIdx === toIdx) return;
+      const arr = state.borrador.ingresos;
+      if (!Array.isArray(arr)) return;
+      const [moved] = arr.splice(fromIdx, 1);
+      if (!moved) return;
+      arr.splice(toIdx, 0, moved);
+      state.ordenIngresos = null;
+      persist();
+      renderCarga();
+    }
+    function onDragEndIngreso() {
+      limpiarEstilosDragIngreso();
+      dragIngresoIdx = null;
+    }
+    function ordenarIngresosPorMonto() {
+      const items = state.borrador.ingresos;
+      if (!Array.isArray(items) || items.length < 2) return;
+      const tc = getTCActual();
+      const dir = state.ordenIngresos === "desc" ? "asc" : "desc";
+      items.sort((a, b) => {
+        const totA = (+a.ars || 0) + (+a.usd || 0) * tc;
+        const totB = (+b.ars || 0) + (+b.usd || 0) * tc;
+        if (totA !== totB) return dir === "desc" ? totB - totA : totA - totB;
+        return String(a.concepto || "").localeCompare(String(b.concepto || ""), "es");
+      });
+      state.ordenIngresos = dir;
+      persist();
+      renderCarga();
+    }
+
+    function renderChart(id, cfg) {
+      if (charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), cfg);
+    }
+
+    function actualizarPilar2(val) {
+      const meses = Number(val) || 12;
+      state.pilarMeses = meses;
+      persist();
+      const m = calcularMetricas(state.borrador);
+      const objP2 = m.gasTotalARS * meses;
+      const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
+      const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
+      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses)`;
+      document.getElementById("p2PctLabel").textContent = `${p2Pct.toFixed(0)}%`;
+      document.getElementById("p2BarFill").style.width = `${p2Pct}%`;
+      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
+    }
+
+    function renderResumen() {
+      const m = calcularMetricas(state.borrador);
+      const monLabel = state.vistaUSD ? "USD (al TC del mes)" : "ARS";
+      document.getElementById("resumenTitulo").textContent = `Resumen Ejecutivo · ${state.mesActual}`;
+      document.getElementById("resumenSub").textContent = `Valores consolidados en ${monLabel} al tipo de cambio de ${fmtARS(m.tc)} / USD.`;
+
+      document.getElementById("kpisResumen").innerHTML = `
+        <div class="kpi kpi-ing"><small>▲ Ingresos Totales</small><strong>${fmtVista(m.ingTotalARS, m.tc)}</strong><div class="subline">ARS: ${fmtARS(m.ingARS)} · USD: ${fmtUSD(m.ingUSD)}</div></div>
+        <div class="kpi kpi-gas"><small>▼ Gastos Totales</small><strong>${fmtVista(m.gasTotalARS, m.tc)}</strong><div class="subline">ARS: ${fmtARS(m.gasARS)} · USD: ${fmtUSD(m.gasUSD)}</div></div>
+        <div class="kpi"><small>Excedente Mensual</small><strong class="${m.excARS>=0?'ok':'bad'}">${fmtVista(m.excARS, m.tc)}</strong><div class="subline">Ingresos menos gastos totales</div></div>
+        <div class="kpi"><small>Tasa de Ahorro</small><strong>${m.pctAhorro.toFixed(1)}%</strong><div class="subline">Excedente / Ingresos</div></div>
+        <div class="kpi"><small>Patrimonio Neto</small><strong>${fmtVista(m.patNetoARS, m.tc)}</strong><div class="subline">Activos: ${fmtVista(m.actTotalARS, m.tc)} · Deudas: ${fmtVista(m.deuTotalARS, m.tc)}</div></div>
+      `;
+
+      const p1Pct = m.gasTotalARS > 0 ? Math.min(100, (m.actTotalARS / m.gasTotalARS) * 100) : 0;
+      const p1Meses = m.gasTotalARS > 0 ? (m.actTotalARS / m.gasTotalARS).toFixed(1) : "0.0";
+      const pilarMeses = Number(state.pilarMeses) || 12;
+      const objP2 = m.gasTotalARS * pilarMeses;
+      const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
+      const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
+
+      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos líquidos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus gastos mensuales.`;
+      document.getElementById("pilaresBox").innerHTML = `
+        <div class="pillar">
+          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar · Equivalente a un mes de gastos</strong><span>Cobertura: ${p1Meses} meses</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
+          <small style="color:var(--muted)">Objetivo: ${fmtVista(m.gasTotalARS, m.tc)} · ${m.excARS>=0?'Cubierto con excedente.':'Revisar excedente.'}</small>
+        </div>
+        <div class="pillar">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses)</strong>
+            <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
+          </div>
+          <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
+          <div class="pillar-slider-wrap">
+            <input type="range" id="sliderPilar2" min="6" max="24" step="1" value="${pilarMeses}" oninput="actualizarPilar2(this.value)" />
+            <div class="pillar-slider-labels">
+              <span>6 meses</span>
+              <span>12 meses</span>
+              <span>18 meses</span>
+              <span>24 meses</span>
+            </div>
+          </div>
+          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
+        </div>
+      `;
+
+      document.getElementById("monedaBox").innerHTML = `
+        <div class="legend-row"><span class="ok">▲ Ingresos</span><span class="ok">${fmtARS(m.ingARS)} · ${fmtUSD(m.ingUSD)}</span></div>
+        <div class="legend-row"><span class="bad">▼ Gastos</span><span class="bad">${fmtARS(m.gasARS)} · ${fmtUSD(m.gasUSD)}</span></div>
+        <div class="legend-row"><span>Activos</span><span>${fmtARS(m.actARS)} · ${fmtUSD(m.actUSD)}</span></div>
+        <div class="legend-row"><span>Deudas</span><span>${fmtARS(m.deuARS)} · ${fmtUSD(m.deuUSD)}</span></div>
+      `;
+
+      const entries = Object.entries(m.porCatARS).filter(([,v]) => v > 0);
+      const totalCat = entries.reduce((a,[,b]) => a + b, 0) || 1;
+      document.getElementById("proporcionBox").innerHTML = entries.map(([k,v], i) => {
+        const col = PALETA_GASTOS[i % PALETA_GASTOS.length];
+        return `<div class="legend-row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:8px;"></span>${k}</span><strong style="color:${col}">${((v/totalCat)*100).toFixed(1)}%</strong></div>`;
+      }).join("") || "<p class='card-sub'>Sin gastos cargados.</p>";
+
+      renderChart("chartResumenCats", {
+        type: "bar",
+        data: {
+          labels: entries.map(([k]) => k.replace(/^\d+\.\s*/, "")),
+          datasets: [{
+            label: state.vistaUSD ? "Total USD" : "Total ARS",
+            data: entries.map(([,v]) => Number(valVista(v, m.tc).toFixed(2))),
+            backgroundColor: entries.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length])
+          }]
+        },
+        options: { indexAxis: "y", plugins: { legend: { display: false } } }
+      });
+    }
+
+    function renderCarga() {
+      const tc = Number(state.borrador.tc) || 1400;
+      const soloVal = !!state.soloConValor;
+      const prevOpenCats = new Set(
+        Array.from(document.querySelectorAll("#categoriasBox .cat-acc"))
+          .filter(el => el.classList.contains("open"))
+          .map(el => el.dataset.cat)
+      );
+      const hadRenderedCats = document.querySelectorAll("#categoriasBox .cat-acc").length > 0;
+      document.getElementById("chkSoloConValor").checked = soloVal;
+
+      document.getElementById("ingresosBody").classList.toggle("collapsed", !!state.ingresosColapsados);
+      document.getElementById("thIngTotal").textContent = state.vistaUSD ? "Total en USD" : "Total en ARS";
+      const btnOrdIng = document.getElementById("btnOrdenIngresos");
+      if (btnOrdIng) {
+        const dirIng = state.ordenIngresos || null;
+        btnOrdIng.classList.toggle("active", !!dirIng);
+        btnOrdIng.textContent = dirIng === "desc" ? "↓ Mayor a menor" : dirIng === "asc" ? "↑ Menor a mayor" : "⇅ Ordenar monto";
+      }
+
+      const totalIng = state.borrador.ingresos.reduce((a, x) => a + (+x.ars||0) + (+x.usd||0)*tc, 0);
+      document.getElementById("totalIngresosHeader").textContent = `Total: ${fmtVista(totalIng, tc)}`;
+
+      document.getElementById("tbodyIngresos").innerHTML = state.borrador.ingresos
+        .map((v, idx) => ({ v, idx }))
+        .filter(({ v }) => !soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0)
+        .map(({ v, idx }) => `
+          <tr class="row-ing" draggable="true" data-idx="${idx}" ondragstart="onDragStartIngreso(event,this)" ondragover="onDragOverIngreso(event,this)" ondrop="onDropIngreso(event,this)" ondragend="onDragEndIngreso()">
+            <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar">⠿</span><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador.ingresos[${idx}].concepto=this.value;persist();" /></div></td>
+            <td><input type="number" step="0.01" value="${v.ars}" onchange="state.borrador.ingresos[${idx}].ars=+this.value||0;persist();renderCarga();" /></td>
+            <td><input type="number" step="0.01" value="${v.usd}" onchange="state.borrador.ingresos[${idx}].usd=+this.value||0;persist();renderCarga();" /></td>
+            <td>${fmtVista((+v.ars||0) + (+v.usd||0)*tc, tc)}</td>
+            <td style="white-space:nowrap;">
+              <button class="sm" title="Subir" onclick="moverItemArray(state.borrador.ingresos,${idx},-1)">↑</button>
+              <button class="sm" title="Bajar" onclick="moverItemArray(state.borrador.ingresos,${idx},1)">↓</button>
+              <button class="sm danger" title="Eliminar" onclick="eliminarItemArray(state.borrador.ingresos,${idx})">×</button>
+            </td>
+          </tr>
+        `).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--muted);">No hay ingresos con valores cargados.</td></tr>`;
+
+      let totalGasGlobal = 0;
+      const catsHtml = CATEGORIAS_DEF.map(cat => {
+        const items = state.borrador.gastos[cat.nombre] || [];
+        const subARS = items.reduce((a, x) => a + (+x.ars||0) + (+x.usd||0)*tc, 0);
+        totalGasGlobal += subARS;
+        const visibles = items.map((x, idx) => ({ x, idx }))
+          .filter(({ x }) => !soloVal || (+x.ars||0) !== 0 || (+x.usd||0) !== 0);
+
+        if (soloVal && visibles.length === 0) return "";
+
+        const sortDir = state.ordenCategorias[cat.nombre] || null;
+        const sortLabel = sortDir === "desc"
+          ? "↓ Mayor a menor"
+          : sortDir === "asc"
+            ? "↑ Menor a mayor"
+            : "⇅ Ordenar monto";
+        const sortTitle = sortDir === "desc"
+          ? "Ordenado de mayor a menor. Clic para ordenar de menor a mayor."
+          : "Ordenar gastos de mayor a menor (clic para alternar)";
+
+        const rows = visibles.map(({ x, idx }) => {
+          const catOpts = CATEGORIAS_DEF.map(optCat =>
+            `<option value="${escAttr(optCat.nombre)}" ${optCat.nombre === cat.nombre ? "selected" : ""}>${optCat.corta}</option>`
+          ).join("");
+          return `
+            <tr class="row-gas" draggable="true" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" ondragstart="onDragStartGasto(event,this)" ondragover="onDragOverGasto(event,this)" ondrop="onDropGasto(event,this)" ondragend="onDragEndGasto()">
+              <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar dentro de la categoría">⠿</span><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></div></td>
+              <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'ars')" value="${x.ars}" /></td>
+              <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'usd')" value="${x.usd}" /></td>
+              <td>${fmtVista((+x.ars||0) + (+x.usd||0)*tc, tc)}</td>
+              <td style="white-space:nowrap;">
+                <select class="cat-move" title="Mover a otra categoría" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onReclasificarSelect(this)">${catOpts}</select>
+                <button class="sm" title="Subir" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onMoverGasto(this,-1)">↑</button>
+                <button class="sm" title="Bajar" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onMoverGasto(this,1)">↓</button>
+                <button class="sm danger" title="Eliminar" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onEliminarGasto(this)">×</button>
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        const isOpen = !hadRenderedCats || prevOpenCats.has(cat.nombre);
+
+        return `
+          <div class="cat-acc ${isOpen ? "open" : ""}" data-cat="${escAttr(cat.nombre)}">
+            <div class="cat-hdr" onclick="this.parentElement.classList.toggle('open')">
+              <span>${cat.nombre} (${visibles.length}/${items.length})</span>
+              <div class="cat-hdr-right">
+                <button
+                  type="button"
+                  class="sm sort-btn ${sortDir ? "active" : ""}"
+                  title="${escAttr(sortTitle)}"
+                  data-cat="${escAttr(cat.nombre)}"
+                  onclick="event.stopPropagation(); ordenarCategoriaPorMonto(this.dataset.cat);"
+                >${sortLabel}</button>
+                <span class="sub-amt">Subtotal al TC ${tc}: ${fmtVista(subARS, tc)}</span>
+              </div>
+            </div>
+            <div class="cat-body">
+              <div style="overflow-x:auto;">
+                <table>
+                  <thead><tr><th>Concepto (editable)</th><th>ARS</th><th>USD</th><th>Total ARS</th><th>Reclasificar / Orden</th></tr></thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+              <button class="sm" style="margin-top:8px;" data-cat="${escAttr(cat.nombre)}" onclick="agregarConcepto(this.dataset.cat)">+ Agregar concepto</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("totalGastosHeader").textContent = `Total: ${fmtVista(totalGasGlobal, tc)}`;
+      document.getElementById("categoriasBox").innerHTML = catsHtml || `<p class="card-sub">No hay gastos con valores cargados.</p>`;
+
+      const renderPatTable = (key, tbodyId) => {
+        const list = state.borrador[key];
+        document.getElementById(tbodyId).innerHTML = list
+          .map((v, idx) => ({ v, idx }))
+          .filter(({ v }) => !soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0)
+          .map(({ v, idx }) => `
+            <tr>
+              <td><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador['${key}'][${idx}].concepto=this.value;persist();" /></td>
+              <td><input type="number" step="0.01" value="${v.ars}" onchange="state.borrador['${key}'][${idx}].ars=+this.value||0;persist();" /></td>
+              <td><input type="number" step="0.01" value="${v.usd}" onchange="state.borrador['${key}'][${idx}].usd=+this.value||0;persist();" /></td>
+              <td style="white-space:nowrap;">
+                <button class="sm" onclick="moverItemArray(state.borrador['${key}'],${idx},-1)">↑</button>
+                <button class="sm" onclick="moverItemArray(state.borrador['${key}'],${idx},1)">↓</button>
+              </td>
+            </tr>
+          `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);">Sin valores cargados.</td></tr>`;
+      };
+      renderPatTable("activos", "tbodyActivos");
+      renderPatTable("deudas", "tbodyDeudas");
+    }
+
+    function onCambioNombreGasto(el) {
+      const cat = el.dataset.cat;
+      const idx = Number(el.dataset.idx);
+      if (state.borrador.gastos[cat]?.[idx]) {
+        state.borrador.gastos[cat][idx].concepto = el.value;
+        persist();
+      }
+    }
+    function onCambioMontoGasto(el, campo) {
+      const cat = el.dataset.cat;
+      const idx = Number(el.dataset.idx);
+      if (state.borrador.gastos[cat]?.[idx]) {
+        state.borrador.gastos[cat][idx][campo] = +el.value || 0;
+        persist();
+        renderCarga();
+      }
+    }
+    function onReclasificarSelect(el) {
+      reclasificarGasto(el.dataset.cat, Number(el.dataset.idx), el.value);
+    }
+    function onMoverGasto(el, delta) {
+      const cat = el.dataset.cat;
+      const arr = state.borrador.gastos[cat];
+      if (arr) moverItemArray(arr, Number(el.dataset.idx), delta);
+    }
+    function onEliminarGasto(el) {
+      const cat = el.dataset.cat;
+      const arr = state.borrador.gastos[cat];
+      if (arr) eliminarItemArray(arr, Number(el.dataset.idx));
+    }
+
+    function renderHistorial() {
+      document.getElementById("histSub").textContent = `${state.cortes.length} cierres mensuales guardados${activeWorkspaceId && sbClient ? ` en la nube` : " localmente en tu navegador"}.`;
+      document.getElementById("tbodyHistorial").innerHTML = state.cortes.map(c => {
+        const m = calcularMetricas(c.data);
+        return `<tr>
+          <td><strong>${c.mes}</strong></td>
+          <td>${fmtARS(m.tc)}</td>
+          <td class="ok">${fmtVista(m.ingTotalARS, m.tc)}</td>
+          <td class="bad">${fmtVista(m.gasTotalARS, m.tc)}</td>
+          <td class="${m.excARS>=0?'ok':'bad'}">${fmtVista(m.excARS, m.tc)}</td>
+          <td>${m.pctAhorro.toFixed(1)}%</td>
+          <td>${fmtVista(m.patNetoARS, m.tc)}</td>
+          <td style="white-space:nowrap;">
+            <button class="sm" onclick="cargarCorteEnCurso('${c.mes}')">Editar</button>
+            <button class="sm danger" onclick="borrarCorte('${c.mes}')">Borrar</button>
+          </td>
+        </tr>`;
+      }).join("");
+    }
+
+    function renderEvolucion() {
+      const labels = state.cortes.map(c => c.mes);
+      const calc = state.cortes.map(c => calcularMetricas(c.data));
+      const modo = state.modoFlujo || "TODO";
+
+      const ingSeries = calc.map(m => modo === "ARS" ? (state.vistaUSD ? m.ingARS/m.tc : m.ingARS) : modo === "USD" ? m.ingUSD : valVista(m.ingTotalARS, m.tc));
+      const gasSeries = calc.map(m => modo === "ARS" ? (state.vistaUSD ? m.gasARS/m.tc : m.gasARS) : modo === "USD" ? m.gasUSD : valVista(m.gasTotalARS, m.tc));
+      const excSeries = ingSeries.map((v, i) => v - gasSeries[i]);
+
+      renderChart("chartFlujoHist", {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "Ingresos", data: ingSeries, borderColor: "#15803d", backgroundColor: "rgba(21,128,61,0.12)", fill: true },
+            { label: "Gastos", data: gasSeries, borderColor: "#b91c1c", backgroundColor: "rgba(185,28,28,0.08)", tension: 0.2 },
+            { label: "Excedente", data: excSeries, borderColor: "#0f172a", tension: 0.2 }
+          ]
+        }
+      });
+
+      renderChart("chartPatHist", {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "Activos", data: calc.map(m => Number(valVista(m.actTotalARS, m.tc).toFixed(2))), borderColor: "#0284c7" },
+            { label: "Deudas", data: calc.map(m => Number(valVista(m.deuTotalARS, m.tc).toFixed(2))), borderColor: "#d97706" },
+            { label: "Patrimonio Neto", data: calc.map(m => Number(valVista(m.patNetoARS, m.tc).toFixed(2))), borderColor: "#0f172a" }
+          ]
+        }
+      });
+
+      renderChart("chartAhorroHist", {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{ label: "% Ahorro", data: calc.map(m => Number(m.pctAhorro.toFixed(1))), backgroundColor: "#15803d" }]
+        }
+      });
+
+      const selA = document.getElementById("compA");
+      const selB = document.getElementById("compB");
+      const opts = state.cortes.map(c => `<option value="${c.mes}">${c.mes}</option>`).join("");
+      const prevA = selA.value || (state.cortes[0]?.mes || "");
+      const prevB = selB.value || (state.cortes[state.cortes.length - 1]?.mes || "");
+      selA.innerHTML = opts; selB.innerHTML = opts;
+      selA.value = prevA; selB.value = prevB;
+      renderComparativo();
+    }
+
+    function renderComparativo() {
+      const mA = state.cortes.find(c => c.mes === document.getElementById("compA").value);
+      const mB = state.cortes.find(c => c.mes === document.getElementById("compB").value);
+      const calcA = mA ? calcularMetricas(mA.data) : null;
+      const calcB = mB ? calcularMetricas(mB.data) : null;
+      const labels = CATEGORIAS_DEF.map(c => c.corta);
+
+      const catColorsA = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length] + "99");
+      const catColorsB = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length]);
+      renderChart("chartCompCats", {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            { label: mA?.mes || "Mes A", data: CATEGORIAS_DEF.map(c => calcA ? Number(valVista(calcA.porCatARS[c.nombre] || 0, calcA.tc).toFixed(2)) : 0), backgroundColor: catColorsA, borderColor: catColorsB, borderWidth: 1 },
+            { label: mB?.mes || "Mes B", data: CATEGORIAS_DEF.map(c => calcB ? Number(valVista(calcB.porCatARS[c.nombre] || 0, calcB.tc).toFixed(2)) : 0), backgroundColor: catColorsB }
+          ]
+        }
+      });
+    }
+
+    function exportarJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `moni-finanzas-respaldo-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+    }
+
+    function importarJSON(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const parsed = JSON.parse(r.result);
+          if (parsed && Array.isArray(parsed.cortes) && parsed.borrador) {
+            parsed.borrador = normalizeData(parsed.borrador);
+            parsed.cortes.forEach(c => c.data = normalizeData(c.data));
+            parsed.ordenCategorias = parsed.ordenCategorias || {};
+            state = parsed;
+            persist();
+            render();
+          } else alert("JSON sin estructura de Moni Finanzas.");
+        } catch { alert("Archivo JSON inválido."); }
+      };
+      r.readAsText(file);
+    }
+
+    function exportarCSV() {
+      const headers = ["Mes","TC","Ingresos_ARS","Gastos_ARS","Excedente_ARS","Pct_Ahorro","Patrimonio_Neto_ARS"];
+      const lines = [headers.join(",")];
+      state.cortes.forEach(c => {
+        const m = calcularMetricas(c.data);
+        lines.push([c.mes, m.tc, m.ingTotalARS, m.gasTotalARS, m.excARS, m.pctAhorro.toFixed(1), m.patNetoARS].join(","));
+      });
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "moni-finanzas-historico.csv";
+      a.click();
+    }
+
+    function render() {
+      document.getElementById("mesActual").value = state.mesActual;
+      document.getElementById("tcActual").value = state.borrador.tc;
+      const btnUSD = document.getElementById("btnToggleUSD");
+      if (btnUSD) {
+        btnUSD.classList.toggle("usd-active", !!state.vistaUSD);
+        btnUSD.textContent = state.vistaUSD ? "Ver en ARS" : "Ver en USD";
+      }
+      if (currentTab === "resumen") renderResumen();
+      if (currentTab === "carga") renderCarga();
+      if (currentTab === "historial") renderHistorial();
+      if (currentTab === "evolucion") renderEvolucion();
+    }
+
+    // Arranque con Auth
+    render();
+    if (sbClient) {
+      iniciarSesionActiva();
+    } else {
+      setSyncStatus("Falta configurar Supabase", "warn");
+    }
+  </script>
+</body>
+</html>
