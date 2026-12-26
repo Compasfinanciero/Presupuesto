@@ -1045,7 +1045,12 @@
     function cambiarMesActual() {
       state.mesActual = document.getElementById("mesActual").value || "2026-12";
       const existente = state.cortes.find(c => c.mes === state.mesActual);
-      if (existente) state.borrador = JSON.parse(JSON.stringify(existente.data));
+      if (existente) {
+        state.borrador = normalizeData(JSON.parse(JSON.stringify(existente.data)));
+      } else {
+        const tcActual = Number(state.borrador?.tc) || 1400;
+        state.borrador = crearPlantillaMes(tcActual);
+      }
       document.getElementById("tcActual").value = state.borrador.tc;
       persist();
       render();
