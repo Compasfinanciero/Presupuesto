@@ -177,6 +177,26 @@
       display: none; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--muted);
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px;
     }
+    .search-input {
+      padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 0.85rem; min-width: 220px; background: var(--surface-2); outline: none;
+    }
+    .search-input:focus { border-color: var(--primary); background: #fff; }
+    select.tipo-select {
+      padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px;
+      font-size: 0.78rem; font-weight: 700; cursor: pointer; outline: none;
+    }
+    select.tipo-select.fijo { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    select.tipo-select.variable { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+    button.undo-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .fv-badge-row {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 0.82rem; font-weight: 700;
+    }
+    .fv-pill {
+      padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
+    }
+    .fv-pill.fijo { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .fv-pill.variable { background: #fffbeb; color: #b45309; border-color: #fde68a; }
     canvas { max-height: 310px; }
   </style>
 </head>
@@ -282,13 +302,18 @@
     <!-- TAB 2: CARGA INTUITIVA -->
     <section id="tab-carga" class="tab-panel" style="display:none;">
       <div class="filter-bar">
-        <label class="toggle-label">
-          <input type="checkbox" id="chkSoloConValor" onchange="toggleSoloConValor()" />
-          <span>Mostrar solo campos con valores (&gt; 0)</span>
-        </label>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px;">
+          <input type="search" id="buscadorConceptos" class="search-input" placeholder="🔍 Buscar concepto (ej: luz, alquiler)..." oninput="onBuscarConcepto(this.value)" />
+          <label class="toggle-label">
+            <input type="checkbox" id="chkSoloConValor" onchange="toggleSoloConValor()" />
+            <span>Solo con valores (&gt; 0)</span>
+          </label>
+        </div>
         <div class="pill-row">
-          <button class="sm" onclick="toggleTodasCategorias(true)">Expandir todo</button>
-          <button class="sm" onclick="toggleTodasCategorias(false)">Colapsar todo</button>
+          <button type="button" class="sm" id="btnCopiarMesAnt" onclick="copiarMesAnterior()" title="Clona los conceptos y montos del último mes guardado">📋 Copiar mes anterior</button>
+          <button type="button" class="sm undo-btn" id="btnDeshacer" onclick="deshacerUltimoCambio()" disabled title="Revertir el último cambio en Carga Intuitiva">↩ Deshacer</button>
+          <button type="button" class="sm" onclick="toggleTodasCategorias(true)">Expandir todo</button>
+          <button type="button" class="sm" onclick="toggleTodasCategorias(false)">Colapsar todo</button>
         </div>
       </div>
 
@@ -320,7 +345,11 @@
             <h3 class="card-title gas">▼ Gastos por Categoría</h3>
             <p class="card-sub">Edita nombres, arrastra conceptos (⠿) dentro de la categoría, ordena por monto, usa ↑↓ o reclasifica.</p>
           </div>
-          <span class="bad" id="totalGastosHeader"></span>
+          <div class="fv-badge-row">
+            <span class="fv-pill fijo" id="totalFijosHeader">Fijos: $ 0</span>
+            <span class="fv-pill variable" id="totalVariablesHeader">Variables: $ 0</span>
+            <span class="bad" id="totalGastosHeader"></span>
+          </div>
         </div>
         <div id="categoriasBox"></div>
       </div>
@@ -515,7 +544,7 @@
     function crearPlantillaMes(tc = 1400) {
       const gastos = {};
       CATEGORIAS_DEF.forEach(cat => {
-        gastos[cat.nombre] = cat.conceptos.map(c => ({ concepto: c, ars: 0, usd: 0 }));
+        gastos[cat.nombre] = cat.conceptos.map(c => ({ concepto: c, ars: 0, usd: 0, tipo: "variable" }));
       });
       return {
         tc,
@@ -583,6 +612,17 @@
       d.ingresos = normList(d.ingresos, INGRESOS_DEF);
       d.activos = normList(d.activos, ACTIVOS_DEF);
       d.deudas = normList(d.deudas, DEUDAS_DEF);
+      if (d.gastos && typeof d.gastos === "object") {
+        Object.keys(d.gastos).forEach(cat => {
+          if (Array.isArray(d.gastos[cat])) {
+            d.gastos[cat].forEach(item => {
+              if (item && item.tipo !== "fijo" && item.tipo !== "variable") {
+                item.tipo = "variable";
+              }
+            });
+          }
+        });
+      }
       return d;
     }
 
@@ -596,6 +636,66 @@
 
     let charts = {};
     let currentTab = "resumen";
+    let filtroBusqueda = "";
+    let undoStack = [];
+    const MAX_UNDO = 25;
+
+    function pushUndo() {
+      undoStack.push(JSON.stringify(state.borrador));
+      if (undoStack.length > MAX_UNDO) undoStack.shift();
+      actualizarBtnUndo();
+    }
+
+    function actualizarBtnUndo() {
+      const btn = document.getElementById("btnDeshacer");
+      if (!btn) return;
+      btn.disabled = undoStack.length === 0;
+      btn.textContent = undoStack.length > 0 ? `↩ Deshacer (${undoStack.length})` : "↩ Deshacer";
+    }
+
+    function deshacerUltimoCambio() {
+      if (undoStack.length === 0) return;
+      const prev = undoStack.pop();
+      try {
+        state.borrador = normalizeData(JSON.parse(prev));
+        persist();
+        actualizarBtnUndo();
+        render();
+        const toast = document.getElementById("estadoGuardado");
+        toast.textContent = "Cambio deshecho";
+        setTimeout(() => toast.textContent = "", 2000);
+      } catch (e) {
+        console.error("Error al deshacer:", e);
+      }
+    }
+
+    function onBuscarConcepto(val) {
+      filtroBusqueda = String(val || "").trim().toLowerCase();
+      renderCarga();
+    }
+
+    function copiarMesAnterior() {
+      if (!Array.isArray(state.cortes) || state.cortes.length === 0) {
+        alert("No hay cortes anteriores guardados para copiar.");
+        return;
+      }
+      // Buscar el último corte anterior al mes actual (o el último corte disponible)
+      const anteriores = state.cortes.filter(c => c.mes < state.mesActual);
+      const origen = anteriores.length > 0
+        ? anteriores[anteriores.length - 1]
+        : state.cortes[state.cortes.length - 1];
+
+      if (!confirm(`¿Copiar todos los conceptos y montos desde ${origen.mes} hacia el borrador de ${state.mesActual}? Podrás revertirlo con "Deshacer".`)) {
+        return;
+      }
+      pushUndo();
+      state.borrador = normalizeData(JSON.parse(JSON.stringify(origen.data)));
+      persist();
+      render();
+      const toast = document.getElementById("estadoGuardado");
+      toast.textContent = `Copiado desde ${origen.mes}`;
+      setTimeout(() => toast.textContent = "", 2500);
+    }
 
     // =========================================================================
     // 3. SINCRONIZACIÓN LOCAL + SUPABASE
@@ -1012,6 +1112,7 @@
     function agregarIngreso() {
       const nombre = prompt("Nombre del nuevo concepto de ingreso:");
       if (!nombre || !nombre.trim()) return;
+      pushUndo();
       state.borrador.ingresos.push({ concepto: nombre.trim(), ars: 0, usd: 0 });
       persist(); renderCarga();
     }
@@ -1019,6 +1120,7 @@
     function agregarPatrimonio(tipo) {
       const nombre = prompt(`Nombre del nuevo concepto en ${tipo}:`);
       if (!nombre || !nombre.trim()) return;
+      pushUndo();
       state.borrador[tipo].push({ concepto: nombre.trim(), ars: 0, usd: 0 });
       persist(); renderCarga();
     }
@@ -1026,13 +1128,15 @@
     function agregarConcepto(catNombre) {
       const nombre = prompt("Nombre del nuevo concepto:");
       if (!nombre || !nombre.trim()) return;
-      state.borrador.gastos[catNombre].push({ concepto: nombre.trim(), ars: 0, usd: 0 });
+      pushUndo();
+      state.borrador.gastos[catNombre].push({ concepto: nombre.trim(), ars: 0, usd: 0, tipo: "variable" });
       persist(); renderCarga();
     }
 
     function moverItemArray(arr, idx, delta) {
       const target = idx + delta;
       if (target < 0 || target >= arr.length) return;
+      pushUndo();
       [arr[idx], arr[target]] = [arr[target], arr[idx]];
       persist(); renderCarga();
     }
@@ -1058,6 +1162,7 @@
 
     function reclasificarGasto(catOrigen, idx, catDestino) {
       if (!catDestino || catOrigen === catDestino) return;
+      pushUndo();
       const [item] = state.borrador.gastos[catOrigen].splice(idx, 1);
       if (item) {
         if (!state.borrador.gastos[catDestino]) state.borrador.gastos[catDestino] = [];
@@ -1069,6 +1174,7 @@
 
     function eliminarItemArray(arr, idx) {
       if (!confirm("¿Eliminar este concepto?")) return;
+      pushUndo();
       arr.splice(idx, 1);
       persist(); renderCarga();
     }
@@ -1316,14 +1422,15 @@
       const totalIng = state.borrador.ingresos.reduce((a, x) => a + (+x.ars||0) + (+x.usd||0)*tc, 0);
       document.getElementById("totalIngresosHeader").textContent = `Total: ${fmtVista(totalIng, tc)}`;
 
+      const q = filtroBusqueda;
       document.getElementById("tbodyIngresos").innerHTML = state.borrador.ingresos
         .map((v, idx) => ({ v, idx }))
-        .filter(({ v }) => !soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0)
+        .filter(({ v }) => (!soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0) && (!q || String(v.concepto || "").toLowerCase().includes(q)))
         .map(({ v, idx }) => `
           <tr class="row-ing" draggable="true" data-idx="${idx}" ondragstart="onDragStartIngreso(event,this)" ondragover="onDragOverIngreso(event,this)" ondrop="onDropIngreso(event,this)" ondragend="onDragEndIngreso()">
             <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar">⠿</span><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador.ingresos[${idx}].concepto=this.value;persist();" /></div></td>
-            <td><input type="number" step="0.01" value="${v.ars}" onchange="state.borrador.ingresos[${idx}].ars=+this.value||0;persist();renderCarga();" /></td>
-            <td><input type="number" step="0.01" value="${v.usd}" onchange="state.borrador.ingresos[${idx}].usd=+this.value||0;persist();renderCarga();" /></td>
+            <td><input type="number" step="0.01" value="${v.ars}" onchange="pushUndo();state.borrador.ingresos[${idx}].ars=+this.value||0;persist();renderCarga();" /></td>
+            <td><input type="number" step="0.01" value="${v.usd}" onchange="pushUndo();state.borrador.ingresos[${idx}].usd=+this.value||0;persist();renderCarga();" /></td>
             <td>${fmtVista((+v.ars||0) + (+v.usd||0)*tc, tc)}</td>
             <td style="white-space:nowrap;">
               <button class="sm" title="Subir" onclick="moverItemArray(state.borrador.ingresos,${idx},-1)">↑</button>
@@ -1334,14 +1441,22 @@
         `).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--muted);">No hay ingresos con valores cargados.</td></tr>`;
 
       let totalGasGlobal = 0;
+      let totalFijosGlobal = 0;
+      let totalVariablesGlobal = 0;
       const catsHtml = CATEGORIAS_DEF.map(cat => {
         const items = state.borrador.gastos[cat.nombre] || [];
-        const subARS = items.reduce((a, x) => a + (+x.ars||0) + (+x.usd||0)*tc, 0);
+        let subARS = 0;
+        items.forEach(x => {
+          const val = (+x.ars||0) + (+x.usd||0)*tc;
+          subARS += val;
+          if (x.tipo === "fijo") totalFijosGlobal += val;
+          else totalVariablesGlobal += val;
+        });
         totalGasGlobal += subARS;
         const visibles = items.map((x, idx) => ({ x, idx }))
-          .filter(({ x }) => !soloVal || (+x.ars||0) !== 0 || (+x.usd||0) !== 0);
+          .filter(({ x }) => (!soloVal || (+x.ars||0) !== 0 || (+x.usd||0) !== 0) && (!q || String(x.concepto || "").toLowerCase().includes(q) || cat.nombre.toLowerCase().includes(q)));
 
-        if (soloVal && visibles.length === 0) return "";
+        if ((soloVal || q) && visibles.length === 0) return "";
 
         const sortDir = state.ordenCategorias[cat.nombre] || null;
         const sortLabel = sortDir === "desc"
@@ -1359,7 +1474,8 @@
           ).join("");
           return `
             <tr class="row-gas" draggable="true" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" ondragstart="onDragStartGasto(event,this)" ondragover="onDragOverGasto(event,this)" ondrop="onDropGasto(event,this)" ondragend="onDragEndGasto()">
-              <td><div style="display:flex;align-items:center;"><span class="drag-handle" title="Arrastrar para reordenar dentro de la categoría">⠿</span><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></div></td>
+              <td><div style="display:flex;align-items:center;gap:6px;"><span class="drag-handle" title="Arrastrar para reordenar dentro de la categoría">⠿</span><input class="name-input" type="text" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioNombreGasto(this)" value="${escAttr(x.concepto)}" /></div></td>
+              <td><select class="tipo-select ${x.tipo === "fijo" ? "fijo" : "variable"}" title="Tipo de gasto" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioTipoGasto(this)"><option value="fijo" ${x.tipo === "fijo" ? "selected" : ""}>Fijo</option><option value="variable" ${x.tipo !== "fijo" ? "selected" : ""}>Variable</option></select></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'ars')" value="${x.ars}" /></td>
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'usd')" value="${x.usd}" /></td>
               <td>${fmtVista((+x.ars||0) + (+x.usd||0)*tc, tc)}</td>
@@ -1373,7 +1489,7 @@
           `;
         }).join("");
 
-        const isOpen = !hadRenderedCats || prevOpenCats.has(cat.nombre);
+        const isOpen = !!q || !hadRenderedCats || prevOpenCats.has(cat.nombre);
 
         return `
           <div class="cat-acc ${isOpen ? "open" : ""}" data-cat="${escAttr(cat.nombre)}">
@@ -1393,7 +1509,7 @@
             <div class="cat-body">
               <div style="overflow-x:auto;">
                 <table>
-                  <thead><tr><th>Concepto (editable)</th><th>ARS</th><th>USD</th><th>Total ARS</th><th>Reclasificar / Orden</th></tr></thead>
+                  <thead><tr><th>Concepto (editable)</th><th>Tipo</th><th>ARS</th><th>USD</th><th>Total</th><th>Reclasificar / Orden</th></tr></thead>
                   <tbody>${rows}</tbody>
                 </table>
               </div>
@@ -1403,6 +1519,8 @@
         `;
       }).join("");
 
+      document.getElementById("totalFijosHeader").textContent = `Fijos: ${fmtVista(totalFijosGlobal, tc)}`;
+      document.getElementById("totalVariablesHeader").textContent = `Variables: ${fmtVista(totalVariablesGlobal, tc)}`;
       document.getElementById("totalGastosHeader").textContent = `Total: ${fmtVista(totalGasGlobal, tc)}`;
       document.getElementById("categoriasBox").innerHTML = catsHtml || `<p class="card-sub">No hay gastos con valores cargados.</p>`;
 
@@ -1410,7 +1528,7 @@
         const list = state.borrador[key];
         document.getElementById(tbodyId).innerHTML = list
           .map((v, idx) => ({ v, idx }))
-          .filter(({ v }) => !soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0)
+          .filter(({ v }) => (!soloVal || (+v.ars||0) !== 0 || (+v.usd||0) !== 0) && (!q || String(v.concepto || "").toLowerCase().includes(q)))
           .map(({ v, idx }) => `
             <tr>
               <td><input class="name-input" type="text" value="${escAttr(v.concepto)}" onchange="state.borrador['${key}'][${idx}].concepto=this.value;persist();" /></td>
@@ -1425,12 +1543,14 @@
       };
       renderPatTable("activos", "tbodyActivos");
       renderPatTable("deudas", "tbodyDeudas");
+      actualizarBtnUndo();
     }
 
     function onCambioNombreGasto(el) {
       const cat = el.dataset.cat;
       const idx = Number(el.dataset.idx);
       if (state.borrador.gastos[cat]?.[idx]) {
+        pushUndo();
         state.borrador.gastos[cat][idx].concepto = el.value;
         persist();
       }
@@ -1439,7 +1559,18 @@
       const cat = el.dataset.cat;
       const idx = Number(el.dataset.idx);
       if (state.borrador.gastos[cat]?.[idx]) {
+        pushUndo();
         state.borrador.gastos[cat][idx][campo] = +el.value || 0;
+        persist();
+        renderCarga();
+      }
+    }
+    function onCambioTipoGasto(el) {
+      const cat = el.dataset.cat;
+      const idx = Number(el.dataset.idx);
+      if (state.borrador.gastos[cat]?.[idx]) {
+        pushUndo();
+        state.borrador.gastos[cat][idx].tipo = el.value === "fijo" ? "fijo" : "variable";
         persist();
         renderCarga();
       }
