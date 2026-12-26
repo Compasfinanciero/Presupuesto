@@ -197,6 +197,47 @@
     }
     .fv-pill.fijo { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
     .fv-pill.variable { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+    .btn-comp {
+      display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem;
+      padding: 3px 6px; border-radius: 6px; background: var(--surface-2);
+      border: 1px solid var(--border); cursor: pointer; color: var(--text);
+    }
+    .btn-comp.has-items {
+      background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; font-weight: 700;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 200; background: rgba(15, 23, 42, 0.45);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 680px; max-height: 90vh; overflow-y: auto;
+      padding: 22px; box-shadow: 0 20px 40px rgba(15, 23, 42, 0.18);
+    }
+    .modal-hdr {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+      border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px;
+    }
+    .modal-hdr h3 { margin: 0; font-size: 1.1rem; font-weight: 800; }
+    .modal-hdr small { color: var(--muted); font-size: 0.8rem; }
+    .comp-form {
+      display: grid; grid-template-columns: 125px 1fr 110px 110px auto; gap: 8px;
+      align-items: end; background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px; margin-bottom: 14px;
+    }
+    .comp-form label { display: block; font-size: 0.72rem; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+    .comp-form input {
+      width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.84rem;
+    }
+    .comp-summary {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+      background: var(--ok-bg); border: 1px solid var(--ok-border); border-radius: 10px;
+      padding: 10px 14px; margin-top: 12px; font-weight: 700; font-size: 0.9rem;
+    }
+    @media (max-width: 640px) {
+      .comp-form { grid-template-columns: 1fr 1fr; }
+    }
     canvas { max-height: 310px; }
   </style>
 </head>
@@ -310,7 +351,8 @@
           </label>
         </div>
         <div class="pill-row">
-          <button type="button" class="sm" id="btnCopiarMesAnt" onclick="copiarMesAnterior()" title="Clona los conceptos y montos del último mes guardado">📋 Copiar mes anterior</button>
+          <button type="button" class="sm" id="btnCopiarFlujo" onclick="copiarMesAnteriorFlujo()" title="Clona Ingresos y Gastos del último mes guardado">📋 Copiar Ingresos y Gastos</button>
+          <button type="button" class="sm" id="btnCopiarPat" onclick="copiarMesAnteriorPatrimonio()" title="Clona Activos y Pasivos del último mes guardado">🏦 Copiar Activos y Pasivos</button>
           <button type="button" class="sm undo-btn" id="btnDeshacer" onclick="deshacerUltimoCambio()" disabled title="Revertir el último cambio en Carga Intuitiva">↩ Deshacer</button>
           <button type="button" class="sm" onclick="toggleTodasCategorias(true)">Expandir todo</button>
           <button type="button" class="sm" onclick="toggleTodasCategorias(false)">Colapsar todo</button>
@@ -440,6 +482,47 @@
     </section>
   </main>
 
+  <!-- MODAL COMPROBANTES PARCIALES -->
+  <div id="modalComprobantes" class="modal-backdrop" onclick="if(event.target===this) cerrarModalComprobantes()">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <div>
+          <h3 id="modalCompTitulo">Comprobantes parciales</h3>
+          <small id="modalCompSub"></small>
+        </div>
+        <button type="button" class="sm" onclick="cerrarModalComprobantes()">Cerrar ✕</button>
+      </div>
+      <form class="comp-form" onsubmit="agregarComprobanteModal(event)">
+        <div>
+          <label for="compFecha">Fecha</label>
+          <input type="date" id="compFecha" />
+        </div>
+        <div>
+          <label for="compDetalle">Detalle / Comprobante</label>
+          <input type="text" id="compDetalle" placeholder="Ej: Factura A 001, MercadoPago..." required />
+        </div>
+        <div>
+          <label for="compARS">Monto ARS</label>
+          <input type="number" step="0.01" id="compARS" placeholder="0" />
+        </div>
+        <div>
+          <label for="compUSD">Monto USD</label>
+          <input type="number" step="0.01" id="compUSD" placeholder="0" />
+        </div>
+        <div>
+          <button type="submit" class="primary sm" style="padding:7px 12px;">+ Agregar</button>
+        </div>
+      </form>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Fecha</th><th>Detalle</th><th>ARS</th><th>USD</th><th></th></tr></thead>
+          <tbody id="tbodyModalComprobantes"></tbody>
+        </table>
+      </div>
+      <div class="comp-summary" id="modalCompResumen"></div>
+    </div>
+  </div>
+
   <script>
     // =========================================================================
     // 1. CONFIGURACIÓN DE SUPABASE (Reemplaza estos valores con tu proyecto)
@@ -487,42 +570,51 @@
     ];
 
     const CATEGORIAS_DEF = [
-      { nombre: "1. Hogar", corta: "Hogar", conceptos: [
+      { nombre: "1. Hogar", corta: "Hogar", icono: "🏠", conceptos: [
         "Alquileres o Hipoteca","Expensas","Impuestos sobre la vivienda",
         "Equipamiento (TV, Heladera, Electrodomesticos)","Mantenimiento /Reparaciones",
         "Luz","Gas","Agua","Tasas municipales (ABL, barrido y limpieza, etc)",
         "Internet/Telefono","Otros","Servicio domestico/Limpieza","Apoyo al hogar",
         "Cuidado de niños","Cuidado de ancianos"
       ]},
-      { nombre: "2. Movilidad y Transporte", corta: "Movilidad", conceptos: [
+      { nombre: "2. Movilidad y Transporte", corta: "Movilidad", icono: "🚗", conceptos: [
         "Subte","Tren","Taxi/Remis/Uber/Cabify","Colectivo","Nafta/Gasoil/Gas",
         "Patente","Peajes","VTV","Reparaciones / Mantenimiento","Cochera / Estacionamientos"
       ]},
-      { nombre: "3. Alimentacion y Disfrute", corta: "Alimentacion", conceptos: [
+      { nombre: "3. Alimentacion y Disfrute", corta: "Alimentación", icono: "🍽️", conceptos: [
         "Supermercado/Almacen/Verduleria/Dietetica","Delivery",
         "Almuerzos /Cenas/ Salidas/ Comida fuera de casa","Mimos"
       ]},
-      { nombre: "4. Salud y Bienestar", corta: "Salud", conceptos: [
+      { nombre: "4. Salud y Bienestar", corta: "Salud", icono: "🩺", conceptos: [
         "Obra social","Tratamientos","Estética","Medicamentos","Gimnasio/Yoga"
       ]},
-      { nombre: "5. Esparcimiento y Ocio", corta: "Esparcimiento", conceptos: [
+      { nombre: "5. Esparcimiento y Ocio", corta: "Esparcimiento", icono: "🎭", conceptos: [
         "Cine","Teatro","Recitales","Otros","Streaming","Páginas web","Celular"
       ]},
-      { nombre: "6. Crecimiento y Desarrollo", corta: "Crecimiento", conceptos: [
+      { nombre: "6. Crecimiento y Desarrollo", corta: "Crecimiento", icono: "📚", conceptos: [
         "Matricula y cuota (Colegios, Universidad, etc)",
         "Cursos /Talleres /Conferencias/Formaciones","Posgrados"
       ]},
-      { nombre: "7. Impuestos y Actividad Profesional", corta: "Impuestos", conceptos: [
+      { nombre: "7. Impuestos y Actividad Profesional", corta: "Impuestos", icono: "🧾", conceptos: [
         "Monotributo","Ganancias","Bienes Personales","Ingresos Brutos",
         "Tasas municipales sobre ingresos",
         "Aportes a Consejos Profesionales (Matricula, Caja Previsional, etc)",
         "Páginas web / Herramientas de trabajo/ sistemas/Errepar, etc",
         "Otros profesionales","Otros"
       ]},
-      { nombre: "8. Compromisos Financieros y Proteccion", corta: "Compromisos", conceptos: [
+      { nombre: "8. Compromisos Financieros y Proteccion", corta: "Compromisos", icono: "🛡️", conceptos: [
         "Capital","Intereses","Alarmas","Vida","Vivienda","Automotores","Otros"
       ]}
     ];
+
+    function getCatDisplay(catNombre, soloCorta = false) {
+      const def = CATEGORIAS_DEF.find(c => c.nombre === catNombre);
+      const limpio = String(catNombre || "").replace(/^\d+\.\s*/, "");
+      if (def) {
+        return `${def.icono} ${soloCorta ? def.corta : limpio}`;
+      }
+      return `📁 ${limpio}`;
+    }
 
     const ACTIVOS_DEF = [
       "Efectivo","Cuantas Bancarias","Títulos liquidos.","Acciones",
@@ -612,6 +704,8 @@
       d.ingresos = normList(d.ingresos, INGRESOS_DEF);
       d.activos = normList(d.activos, ACTIVOS_DEF);
       d.deudas = normList(d.deudas, DEUDAS_DEF);
+      if (d.activos.length === 0) d.activos = ACTIVOS_DEF.map(c => ({ concepto: c, ars: 0, usd: 0 }));
+      if (d.deudas.length === 0) d.deudas = DEUDAS_DEF.map(c => ({ concepto: c, ars: 0, usd: 0 }));
       if (d.gastos && typeof d.gastos === "object") {
         Object.keys(d.gastos).forEach(cat => {
           if (Array.isArray(d.gastos[cat])) {
@@ -619,11 +713,35 @@
               if (item && item.tipo !== "fijo" && item.tipo !== "variable") {
                 item.tipo = "variable";
               }
+              if (Array.isArray(item.comprobantes) && item.comprobantes.length > 0) {
+                recalcularDesdeComprobantes(item);
+              }
             });
           }
         });
       }
+      d.ingresos.forEach(item => {
+        if (Array.isArray(item.comprobantes) && item.comprobantes.length > 0) recalcularDesdeComprobantes(item);
+      });
+      d.activos.forEach(item => {
+        if (Array.isArray(item.comprobantes) && item.comprobantes.length > 0) recalcularDesdeComprobantes(item);
+      });
+      d.deudas.forEach(item => {
+        if (Array.isArray(item.comprobantes) && item.comprobantes.length > 0) recalcularDesdeComprobantes(item);
+      });
       return d;
+    }
+
+    function recalcularDesdeComprobantes(item) {
+      if (!item || !Array.isArray(item.comprobantes)) return;
+      if (item.comprobantes.length === 0) return;
+      let sumARS = 0, sumUSD = 0;
+      item.comprobantes.forEach(c => {
+        sumARS += Number(c.ars) || 0;
+        sumUSD += Number(c.usd) || 0;
+      });
+      item.ars = Number(sumARS.toFixed(2));
+      item.usd = Number(sumUSD.toFixed(2));
     }
 
     let state = JSON.parse(localStorage.getItem("moni_finanzas_v4_state") || "null") || seedDatosReales();
@@ -674,27 +792,149 @@
       renderCarga();
     }
 
-    function copiarMesAnterior() {
-      if (!Array.isArray(state.cortes) || state.cortes.length === 0) {
+    function obtenerCorteAnterior() {
+      if (!Array.isArray(state.cortes) || state.cortes.length === 0) return null;
+      const anteriores = state.cortes.filter(c => c.mes < state.mesActual);
+      return anteriores.length > 0
+        ? anteriores[anteriores.length - 1]
+        : state.cortes[state.cortes.length - 1];
+    }
+
+    function copiarMesAnteriorFlujo() {
+      const origen = obtenerCorteAnterior();
+      if (!origen) {
         alert("No hay cortes anteriores guardados para copiar.");
         return;
       }
-      // Buscar el último corte anterior al mes actual (o el último corte disponible)
-      const anteriores = state.cortes.filter(c => c.mes < state.mesActual);
-      const origen = anteriores.length > 0
-        ? anteriores[anteriores.length - 1]
-        : state.cortes[state.cortes.length - 1];
-
-      if (!confirm(`¿Copiar todos los conceptos y montos desde ${origen.mes} hacia el borrador de ${state.mesActual}? Podrás revertirlo con "Deshacer".`)) {
+      if (!confirm(`¿Copiar Ingresos y Gastos desde ${origen.mes} hacia el borrador de ${state.mesActual}? (Se conservarán tus Activos y Pasivos actuales).`)) {
         return;
       }
       pushUndo();
-      state.borrador = normalizeData(JSON.parse(JSON.stringify(origen.data)));
+      const clon = normalizeData(JSON.parse(JSON.stringify(origen.data)));
+      state.borrador.ingresos = clon.ingresos;
+      state.borrador.gastos = clon.gastos;
       persist();
       render();
       const toast = document.getElementById("estadoGuardado");
-      toast.textContent = `Copiado desde ${origen.mes}`;
+      toast.textContent = `Ingresos y Gastos copiados de ${origen.mes}`;
       setTimeout(() => toast.textContent = "", 2500);
+    }
+
+    function copiarMesAnteriorPatrimonio() {
+      const origen = obtenerCorteAnterior();
+      if (!origen) {
+        alert("No hay cortes anteriores guardados para copiar.");
+        return;
+      }
+      if (!confirm(`¿Copiar Activos y Pasivos desde ${origen.mes} hacia el borrador de ${state.mesActual}? (Se conservarán tus Ingresos y Gastos actuales).`)) {
+        return;
+      }
+      pushUndo();
+      const clon = normalizeData(JSON.parse(JSON.stringify(origen.data)));
+      state.borrador.activos = clon.activos;
+      state.borrador.deudas = clon.deudas;
+      persist();
+      render();
+      const toast = document.getElementById("estadoGuardado");
+      toast.textContent = `Activos y Pasivos copiados de ${origen.mes}`;
+      setTimeout(() => toast.textContent = "", 2500);
+    }
+
+    // Modal de Comprobantes Parciales
+    let modalCompCtx = null; // { tipo: 'ingresos'|'gastos'|'activos'|'deudas', cat?: string, idx: number }
+
+    function getItemFromCtx(ctx) {
+      if (!ctx) return null;
+      if (ctx.tipo === "gastos") return state.borrador.gastos[ctx.cat]?.[ctx.idx] || null;
+      return state.borrador[ctx.tipo]?.[ctx.idx] || null;
+    }
+
+    function abrirModalComprobantes(tipo, idx, cat = "") {
+      modalCompCtx = { tipo, idx, cat };
+      const item = getItemFromCtx(modalCompCtx);
+      if (!item) return;
+      document.getElementById("modalCompTitulo").textContent = `🧾 Comprobantes · ${item.concepto}`;
+      document.getElementById("modalCompSub").textContent = tipo === "gastos"
+        ? `Categoría: ${getCatDisplay(cat)} · Mes ${state.mesActual}`
+        : `${tipo.charAt(0).toUpperCase() + tipo.slice(1)} · Mes ${state.mesActual}`;
+      document.getElementById("compFecha").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("compDetalle").value = "";
+      document.getElementById("compARS").value = "";
+      document.getElementById("compUSD").value = "";
+      renderModalComprobantes();
+      document.getElementById("modalComprobantes").classList.add("open");
+    }
+
+    function cerrarModalComprobantes() {
+      document.getElementById("modalComprobantes").classList.remove("open");
+      modalCompCtx = null;
+    }
+
+    function renderModalComprobantes() {
+      const item = getItemFromCtx(modalCompCtx);
+      if (!item) return;
+      const list = Array.isArray(item.comprobantes) ? item.comprobantes : [];
+      const tc = getTCActual();
+      const tbody = document.getElementById("tbodyModalComprobantes");
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:14px;">No hay comprobantes parciales cargados. El monto actual del concepto es ${fmtARS(item.ars)} · ${fmtUSD(item.usd)}.</td></tr>`;
+      } else {
+        tbody.innerHTML = list.map((c, i) => `
+          <tr>
+            <td style="text-align:left;white-space:nowrap;">${escAttr(c.fecha || "-")}</td>
+            <td style="text-align:left;">${escAttr(c.detalle || "")}</td>
+            <td>${fmtARS(c.ars)}</td>
+            <td>${fmtUSD(c.usd)}</td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="sm danger" onclick="eliminarComprobanteModal(${i})">×</button>
+            </td>
+          </tr>
+        `).join("");
+      }
+      const totalARS = list.length > 0 ? list.reduce((a, c) => a + (+c.ars||0), 0) : (+item.ars||0);
+      const totalUSD = list.length > 0 ? list.reduce((a, c) => a + (+c.usd||0), 0) : (+item.usd||0);
+      const consolidadoARS = totalARS + totalUSD * tc;
+      document.getElementById("modalCompResumen").innerHTML = `
+        <span>Total consolidado (${list.length} comprobante${list.length===1?"":"s"}):</span>
+        <span>${fmtARS(totalARS)} · ${fmtUSD(totalUSD)} (= ${fmtVista(consolidadoARS, tc)})</span>
+      `;
+    }
+
+    function agregarComprobanteModal(e) {
+      e.preventDefault();
+      const item = getItemFromCtx(modalCompCtx);
+      if (!item) return;
+      const fecha = document.getElementById("compFecha").value || "";
+      const detalle = document.getElementById("compDetalle").value.trim();
+      const ars = Number(document.getElementById("compARS").value) || 0;
+      const usd = Number(document.getElementById("compUSD").value) || 0;
+      if (!detalle || (ars === 0 && usd === 0)) return;
+      pushUndo();
+      if (!Array.isArray(item.comprobantes)) item.comprobantes = [];
+      item.comprobantes.push({ fecha, detalle, ars, usd });
+      recalcularDesdeComprobantes(item);
+      document.getElementById("compDetalle").value = "";
+      document.getElementById("compARS").value = "";
+      document.getElementById("compUSD").value = "";
+      persist();
+      renderModalComprobantes();
+      render();
+    }
+
+    function eliminarComprobanteModal(compIdx) {
+      const item = getItemFromCtx(modalCompCtx);
+      if (!item || !Array.isArray(item.comprobantes)) return;
+      pushUndo();
+      item.comprobantes.splice(compIdx, 1);
+      if (item.comprobantes.length > 0) {
+        recalcularDesdeComprobantes(item);
+      } else {
+        item.ars = 0;
+        item.usd = 0;
+      }
+      persist();
+      renderModalComprobantes();
+      render();
     }
 
     // =========================================================================
@@ -1320,13 +1560,13 @@
       state.pilarMeses = meses;
       persist();
       const m = calcularMetricas(state.borrador);
-      const objP2 = m.gasTotalARS * meses;
+      const objP2 = m.ingTotalARS * meses;
       const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
-      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses)`;
+      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses de ingresos)`;
       document.getElementById("p2PctLabel").textContent = `${p2Pct.toFixed(0)}%`;
       document.getElementById("p2BarFill").style.width = `${p2Pct}%`;
-      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
+      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} (${meses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
     }
 
     function renderResumen() {
@@ -1343,36 +1583,36 @@
         <div class="kpi"><small>Patrimonio Neto</small><strong>${fmtVista(m.patNetoARS, m.tc)}</strong><div class="subline">Activos: ${fmtVista(m.actTotalARS, m.tc)} · Deudas: ${fmtVista(m.deuTotalARS, m.tc)}</div></div>
       `;
 
-      const p1Pct = m.gasTotalARS > 0 ? Math.min(100, (m.actTotalARS / m.gasTotalARS) * 100) : 0;
-      const p1Meses = m.gasTotalARS > 0 ? (m.actTotalARS / m.gasTotalARS).toFixed(1) : "0.0";
-      const pilarMeses = Number(state.pilarMeses) || 12;
-      const objP2 = m.gasTotalARS * pilarMeses;
+      const p1Pct = m.ingTotalARS > 0 ? Math.min(100, (m.actTotalARS / m.ingTotalARS) * 100) : 0;
+      const p1Meses = m.ingTotalARS > 0 ? (m.actTotalARS / m.ingTotalARS).toFixed(1) : "0.0";
+      let pilarMeses = Number(state.pilarMeses) || 12;
+      if (pilarMeses < 3) pilarMeses = 3;
+      if (pilarMeses > 24) pilarMeses = 24;
+      pilarMeses = Math.round(pilarMeses / 3) * 3;
+      const objP2 = m.ingTotalARS * pilarMeses;
       const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
 
-      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos líquidos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus gastos mensuales.`;
+      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus ingresos mensuales (${fmtVista(m.ingTotalARS, m.tc)}).`;
       document.getElementById("pilaresBox").innerHTML = `
         <div class="pillar">
-          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar · Equivalente a un mes de gastos</strong><span>Cobertura: ${p1Meses} meses</span></div>
+          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar · Equivalente a un mes de ingresos</strong><span>Cobertura: ${p1Meses} meses</span></div>
           <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
-          <small style="color:var(--muted)">Objetivo: ${fmtVista(m.gasTotalARS, m.tc)} · ${m.excARS>=0?'Cubierto con excedente.':'Revisar excedente.'}</small>
+          <small style="color:var(--muted)">Objetivo: ${fmtVista(m.ingTotalARS, m.tc)} · ${m.actTotalARS>=m.ingTotalARS?'¡Objetivo cubierto!':'Faltan ' + fmtVista(m.ingTotalARS - m.actTotalARS, m.tc)}</small>
         </div>
         <div class="pillar">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses)</strong>
+            <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses de ingresos)</strong>
             <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
           </div>
           <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
           <div class="pillar-slider-wrap">
-            <input type="range" id="sliderPilar2" min="6" max="24" step="1" value="${pilarMeses}" oninput="actualizarPilar2(this.value)" />
+            <input type="range" id="sliderPilar2" min="3" max="24" step="3" value="${pilarMeses}" oninput="actualizarPilar2(this.value)" />
             <div class="pillar-slider-labels">
-              <span>6 meses</span>
-              <span>12 meses</span>
-              <span>18 meses</span>
-              <span>24 meses</span>
+              <span>3m</span><span>6m</span><span>9m</span><span>12m</span><span>15m</span><span>18m</span><span>21m</span><span>24m</span>
             </div>
           </div>
-          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
+          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} (${pilarMeses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
         </div>
       `;
 
@@ -1387,13 +1627,13 @@
       const totalCat = entries.reduce((a,[,b]) => a + b, 0) || 1;
       document.getElementById("proporcionBox").innerHTML = entries.map(([k,v], i) => {
         const col = PALETA_GASTOS[i % PALETA_GASTOS.length];
-        return `<div class="legend-row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:8px;"></span>${k}</span><strong style="color:${col}">${((v/totalCat)*100).toFixed(1)}%</strong></div>`;
+        return `<div class="legend-row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:8px;"></span>${getCatDisplay(k)}</span><strong style="color:${col}">${((v/totalCat)*100).toFixed(1)}%</strong></div>`;
       }).join("") || "<p class='card-sub'>Sin gastos cargados.</p>";
 
       renderChart("chartResumenCats", {
         type: "bar",
         data: {
-          labels: entries.map(([k]) => k.replace(/^\d+\.\s*/, "")),
+          labels: entries.map(([k]) => getCatDisplay(k, true)),
           datasets: [{
             label: state.vistaUSD ? "Total USD" : "Total ARS",
             data: entries.map(([,v]) => Number(valVista(v, m.tc).toFixed(2))),
@@ -1438,6 +1678,7 @@
             <td><input type="number" step="0.01" value="${v.usd}" onchange="pushUndo();state.borrador.ingresos[${idx}].usd=+this.value||0;persist();renderCarga();" /></td>
             <td>${fmtVista((+v.ars||0) + (+v.usd||0)*tc, tc)}</td>
             <td style="white-space:nowrap;">
+              <button type="button" class="btn-comp ${(v.comprobantes?.length||0)>0?'has-items':''}" title="Cargar comprobantes parciales" onclick="abrirModalComprobantes('ingresos',${idx})">🧾${(v.comprobantes?.length||0)>0?' '+v.comprobantes.length:''}</button>
               <button class="sm" title="Subir" onclick="moverItemArray(state.borrador.ingresos,${idx},-1)">↑</button>
               <button class="sm" title="Bajar" onclick="moverItemArray(state.borrador.ingresos,${idx},1)">↓</button>
               <button class="sm danger" title="Eliminar" onclick="eliminarItemArray(state.borrador.ingresos,${idx})">×</button>
@@ -1475,7 +1716,7 @@
 
         const rows = visibles.map(({ x, idx }) => {
           const catOpts = CATEGORIAS_DEF.map(optCat =>
-            `<option value="${escAttr(optCat.nombre)}" ${optCat.nombre === cat.nombre ? "selected" : ""}>${optCat.corta}</option>`
+            `<option value="${escAttr(optCat.nombre)}" ${optCat.nombre === cat.nombre ? "selected" : ""}>${optCat.icono} ${optCat.corta}</option>`
           ).join("");
           return `
             <tr class="row-gas" draggable="true" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" ondragstart="onDragStartGasto(event,this)" ondragover="onDragOverGasto(event,this)" ondrop="onDropGasto(event,this)" ondragend="onDragEndGasto()">
@@ -1485,6 +1726,7 @@
               <td><input type="number" step="0.01" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onCambioMontoGasto(this,'usd')" value="${x.usd}" /></td>
               <td>${fmtVista((+x.ars||0) + (+x.usd||0)*tc, tc)}</td>
               <td style="white-space:nowrap;">
+                <button type="button" class="btn-comp ${(x.comprobantes?.length||0)>0?'has-items':''}" title="Cargar comprobantes parciales" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="abrirModalComprobantes('gastos',Number(this.dataset.idx),this.dataset.cat)">🧾${(x.comprobantes?.length||0)>0?' '+x.comprobantes.length:''}</button>
                 <select class="cat-move" title="Mover a otra categoría" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onchange="onReclasificarSelect(this)">${catOpts}</select>
                 <button class="sm" title="Subir" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onMoverGasto(this,-1)">↑</button>
                 <button class="sm" title="Bajar" data-cat="${escAttr(cat.nombre)}" data-idx="${idx}" onclick="onMoverGasto(this,1)">↓</button>
@@ -1499,7 +1741,7 @@
         return `
           <div class="cat-acc ${isOpen ? "open" : ""}" data-cat="${escAttr(cat.nombre)}">
             <div class="cat-hdr" onclick="this.parentElement.classList.toggle('open')">
-              <span>${cat.nombre} (${visibles.length}/${items.length})</span>
+              <span>${getCatDisplay(cat.nombre)} (${visibles.length}/${items.length})</span>
               <div class="cat-hdr-right">
                 <button
                   type="button"
@@ -1540,6 +1782,7 @@
               <td><input type="number" step="0.01" value="${v.ars}" onchange="state.borrador['${key}'][${idx}].ars=+this.value||0;persist();" /></td>
               <td><input type="number" step="0.01" value="${v.usd}" onchange="state.borrador['${key}'][${idx}].usd=+this.value||0;persist();" /></td>
               <td style="white-space:nowrap;">
+                <button type="button" class="btn-comp ${(v.comprobantes?.length||0)>0?'has-items':''}" title="Cargar comprobantes parciales" onclick="abrirModalComprobantes('${key}',${idx})">🧾${(v.comprobantes?.length||0)>0?' '+v.comprobantes.length:''}</button>
                 <button class="sm" onclick="moverItemArray(state.borrador['${key}'],${idx},-1)">↑</button>
                 <button class="sm" onclick="moverItemArray(state.borrador['${key}'],${idx},1)">↓</button>
               </td>
@@ -1670,7 +1913,7 @@
       const mB = state.cortes.find(c => c.mes === document.getElementById("compB").value);
       const calcA = mA ? calcularMetricas(mA.data) : null;
       const calcB = mB ? calcularMetricas(mB.data) : null;
-      const labels = CATEGORIAS_DEF.map(c => c.corta);
+      const labels = CATEGORIAS_DEF.map(c => `${c.icono} ${c.corta}`);
 
       const catColorsA = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length] + "99");
       const catColorsB = CATEGORIAS_DEF.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length]);
