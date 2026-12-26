@@ -315,17 +315,10 @@
         <div class="kpis" id="kpisResumen"></div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <h3 class="card-title">Pilares Financieros (Respaldo y Tranquilidad)</h3>
-          <p class="card-sub" id="pilaresSub"></p>
-          <div id="pilaresBox"></div>
-        </div>
-        <div class="card">
-          <h3 class="card-title">Desglose ARS vs USD</h3>
-          <p class="card-sub">Resumen por moneda original antes de conversión.</p>
-          <div id="monedaBox"></div>
-        </div>
+      <div class="card">
+        <h3 class="card-title">Pilares Financieros (Respaldo y Tranquilidad)</h3>
+        <p class="card-sub" id="pilaresSub"></p>
+        <div id="pilaresBox"></div>
       </div>
 
       <div class="grid-2">
@@ -334,7 +327,8 @@
           <canvas id="chartResumenCats"></canvas>
         </div>
         <div class="card">
-          <h3 class="card-title">Proporción de Gastos (%)</h3>
+          <h3 class="card-title">Gastos Fijos y Variables (% sobre Ingresos)</h3>
+          <p class="card-sub">Distribución de tus gastos mensuales en relación a tus ingresos totales.</p>
           <div id="proporcionBox" class="legend-list"></div>
         </div>
       </div>
@@ -1236,13 +1230,17 @@
       let ingARS = 0, ingUSD = 0;
       normList(data.ingresos, INGRESOS_DEF).forEach(v => { ingARS += Number(v.ars) || 0; ingUSD += Number(v.usd) || 0; });
 
-      let gasARS = 0, gasUSD = 0;
+      let gasARS = 0, gasUSD = 0, fijosTotalARS = 0, variablesTotalARS = 0;
       const porCatARS = {};
       CATEGORIAS_DEF.forEach(cat => {
         let cARS = 0, cUSD = 0;
         (data.gastos[cat.nombre] || []).forEach(item => {
-          cARS += Number(item.ars) || 0;
-          cUSD += Number(item.usd) || 0;
+          const a = Number(item.ars) || 0;
+          const u = Number(item.usd) || 0;
+          cARS += a;
+          cUSD += u;
+          if (item.tipo === "fijo") fijosTotalARS += a + u * tc;
+          else variablesTotalARS += a + u * tc;
         });
         gasARS += cARS; gasUSD += cUSD;
         porCatARS[cat.nombre] = cARS + cUSD * tc;
@@ -1264,7 +1262,7 @@
       return {
         tc, ingARS, ingUSD, ingTotalARS, gasARS, gasUSD, gasTotalARS,
         excARS, pctAhorro, actARS, actUSD, actTotalARS, deuARS, deuUSD, deuTotalARS,
-        patNetoARS, porCatARS
+        patNetoARS, porCatARS, fijosTotalARS, variablesTotalARS
       };
     }
 
@@ -1563,10 +1561,20 @@
       const objP2 = m.ingTotalARS * meses;
       const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
+      const excInv = m.patNetoARS - objP2;
       document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses de ingresos)`;
       document.getElementById("p2PctLabel").textContent = `${p2Pct.toFixed(0)}%`;
       document.getElementById("p2BarFill").style.width = `${p2Pct}%`;
       document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} (${meses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
+      const excValEl = document.getElementById("excInvValor");
+      const excDetEl = document.getElementById("excInvDetalle");
+      if (excValEl) {
+        excValEl.textContent = fmtVista(excInv, m.tc);
+        excValEl.className = excInv >= 0 ? "ok" : "bad";
+      }
+      if (excDetEl) {
+        excDetEl.textContent = `Patrimonio Neto (${fmtVista(m.patNetoARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv >= 0 ? 'Disponible para invertir' : 'Aún no supera el fondo fijado'}`;
+      }
     }
 
     function renderResumen() {
@@ -1594,44 +1602,96 @@
       const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
 
       document.getElementById("pilaresSub").textContent = `Comparativa de tus activos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus ingresos mensuales (${fmtVista(m.ingTotalARS, m.tc)}).`;
+      const excInv = m.patNetoARS - objP2;
       document.getElementById("pilaresBox").innerHTML = `
-        <div class="pillar">
-          <div style="display:flex;justify-content:space-between;"><strong>Primer Pilar · Equivalente a un mes de ingresos</strong><span>Cobertura: ${p1Meses} meses</span></div>
-          <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
-          <small style="color:var(--muted)">Objetivo: ${fmtVista(m.ingTotalARS, m.tc)} · ${m.actTotalARS>=m.ingTotalARS?'¡Objetivo cubierto!':'Faltan ' + fmtVista(m.ingTotalARS - m.actTotalARS, m.tc)}</small>
-        </div>
-        <div class="pillar">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses de ingresos)</strong>
-            <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+          <div class="pillar" style="margin-bottom:0;">
+            <div style="display:flex;justify-content:space-between;gap:8px;"><strong>Primer Pilar · Un mes de ingresos</strong><span>Cobertura: ${p1Meses} meses</span></div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
+            <small style="color:var(--muted)">Objetivo: ${fmtVista(m.ingTotalARS, m.tc)} · ${m.actTotalARS>=m.ingTotalARS?'¡Objetivo cubierto!':'Faltan ' + fmtVista(m.ingTotalARS - m.actTotalARS, m.tc)}</small>
           </div>
-          <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
-          <div class="pillar-slider-wrap">
-            <input type="range" id="sliderPilar2" min="3" max="24" step="3" value="${pilarMeses}" oninput="actualizarPilar2(this.value)" />
-            <div class="pillar-slider-labels">
-              <span>3m</span><span>6m</span><span>9m</span><span>12m</span><span>15m</span><span>18m</span><span>21m</span><span>24m</span>
+          <div class="pillar" style="margin-bottom:0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses de ingresos)</strong>
+              <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
             </div>
+            <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
+            <div class="pillar-slider-wrap">
+              <input type="range" id="sliderPilar2" min="3" max="24" step="3" value="${pilarMeses}" oninput="actualizarPilar2(this.value)" />
+              <div class="pillar-slider-labels">
+                <span>3m</span><span>6m</span><span>9m</span><span>12m</span><span>15m</span><span>18m</span><span>21m</span><span>24m</span>
+              </div>
+            </div>
+            <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} (${pilarMeses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
           </div>
-          <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} (${pilarMeses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
+          <div class="pillar" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:center;background:${excInv>=0?'var(--ok-bg)':'var(--bad-bg)'};border-color:${excInv>=0?'var(--ok-border)':'var(--bad-border)'};">
+            <strong style="font-size:0.88rem;">Excedentes para invertir</strong>
+            <div id="excInvValor" class="${excInv>=0?'ok':'bad'}" style="font-size:1.5rem;font-weight:800;margin:6px 0;">${fmtVista(excInv, m.tc)}</div>
+            <small id="excInvDetalle" style="color:var(--muted)">Patrimonio Neto (${fmtVista(m.patNetoARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv>=0?'Disponible para invertir':'Aún no supera el fondo fijado'}</small>
+          </div>
         </div>
       `;
 
-      document.getElementById("monedaBox").innerHTML = `
-        <div class="legend-row"><span class="ok">▲ Ingresos</span><span class="ok">${fmtARS(m.ingARS)} · ${fmtUSD(m.ingUSD)}</span></div>
-        <div class="legend-row"><span class="bad">▼ Gastos</span><span class="bad">${fmtARS(m.gasARS)} · ${fmtUSD(m.gasUSD)}</span></div>
-        <div class="legend-row"><span>Activos</span><span>${fmtARS(m.actARS)} · ${fmtUSD(m.actUSD)}</span></div>
-        <div class="legend-row"><span>Deudas</span><span>${fmtARS(m.deuARS)} · ${fmtUSD(m.deuUSD)}</span></div>
+      const pctFijos = m.ingTotalARS > 0 ? (m.fijosTotalARS / m.ingTotalARS) * 100 : 0;
+      const pctVariables = m.ingTotalARS > 0 ? (m.variablesTotalARS / m.ingTotalARS) * 100 : 0;
+      const pctTotalGas = m.ingTotalARS > 0 ? (m.gasTotalARS / m.ingTotalARS) * 100 : 0;
+      document.getElementById("proporcionBox").innerHTML = `
+        <div class="pillar" style="background:#eff6ff;border-color:#bfdbfe;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#1d4ed8;">Gastos Fijos</strong>
+            <span style="color:#1d4ed8;font-weight:800;">${pctFijos.toFixed(1)}% de ingresos</span>
+          </div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, pctFijos)}%;background:#2563eb;"></div></div>
+          <small style="color:var(--muted);">${fmtVista(m.fijosTotalARS, m.tc)} sobre ${fmtVista(m.ingTotalARS, m.tc)} de ingresos</small>
+        </div>
+        <div class="pillar" style="background:#fffbeb;border-color:#fde68a;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#b45309;">Gastos Variables</strong>
+            <span style="color:#b45309;font-weight:800;">${pctVariables.toFixed(1)}% de ingresos</span>
+          </div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, pctVariables)}%;background:#d97706;"></div></div>
+          <small style="color:var(--muted);">${fmtVista(m.variablesTotalARS, m.tc)} sobre ${fmtVista(m.ingTotalARS, m.tc)} de ingresos</small>
+        </div>
+        <div class="legend-row" style="margin-top:8px;font-weight:700;">
+          <span>Total gastos / Ingresos</span>
+          <span class="${pctTotalGas <= 100 ? 'ok' : 'bad'}">${pctTotalGas.toFixed(1)}%</span>
+        </div>
       `;
 
       const entries = Object.entries(m.porCatARS).filter(([,v]) => v > 0);
       const totalCat = entries.reduce((a,[,b]) => a + b, 0) || 1;
-      document.getElementById("proporcionBox").innerHTML = entries.map(([k,v], i) => {
-        const col = PALETA_GASTOS[i % PALETA_GASTOS.length];
-        return `<div class="legend-row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${col};margin-right:8px;"></span>${getCatDisplay(k)}</span><strong style="color:${col}">${((v/totalCat)*100).toFixed(1)}%</strong></div>`;
-      }).join("") || "<p class='card-sub'>Sin gastos cargados.</p>";
+      const pctsCat = entries.map(([,v]) => (v / totalCat) * 100);
+      const barPctPlugin = {
+        id: "barPctPlugin",
+        afterDatasetsDraw(chart) {
+          const { ctx } = chart;
+          const meta = chart.getDatasetMeta(0);
+          if (!meta || !meta.data) return;
+          ctx.save();
+          ctx.font = "bold 12px system-ui, -apple-system, sans-serif";
+          ctx.textBaseline = "middle";
+          meta.data.forEach((bar, i) => {
+            const pct = pctsCat[i];
+            if (pct === undefined) return;
+            const txt = `${pct.toFixed(1)}%`;
+            const barWidth = Math.abs(bar.x - bar.base);
+            if (barWidth >= 52) {
+              ctx.fillStyle = "#ffffff";
+              ctx.textAlign = "right";
+              ctx.fillText(txt, bar.x - 8, bar.y);
+            } else {
+              ctx.fillStyle = "#0f172a";
+              ctx.textAlign = "left";
+              ctx.fillText(txt, bar.x + 6, bar.y);
+            }
+          });
+          ctx.restore();
+        }
+      };
 
       renderChart("chartResumenCats", {
         type: "bar",
+        plugins: [barPctPlugin],
         data: {
           labels: entries.map(([k]) => getCatDisplay(k, true)),
           datasets: [{
@@ -1640,7 +1700,17 @@
             backgroundColor: entries.map((_, i) => PALETA_GASTOS[i % PALETA_GASTOS.length])
           }]
         },
-        options: { indexAxis: "y", plugins: { legend: { display: false } } }
+        options: {
+          indexAxis: "y",
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${fmtVista(entries[ctx.dataIndex][1], m.tc)} (${pctsCat[ctx.dataIndex].toFixed(1)}%)`
+              }
+            }
+          }
+        }
       });
     }
 
