@@ -522,10 +522,9 @@
     // 1. CONFIGURACIÓN DE SUPABASE (Reemplaza estos valores con tu proyecto)
     // =========================================================================
     const SUPABASE_URL = "https://nodlpindmdcohowbgnro.supabase.co";
-	const SUPABASE_ANON_KEY = "sb_publishable_Cys9fnJ6YLKiYF2iJK5C8A_ykFk-3b3";
-    const SUPABASE_TABLE = "workspaces"
+    const SUPABASE_ANON_KEY = "sb_publishable_Cys9fnJ6YLKiYF2iJK5C8A_ykFk-3b3";
+    const SUPABASE_TABLE = "workspaces";
 
-    // Obtener ?room=ID desde la URL
     const isSupabaseConfigured =
       SUPABASE_URL.startsWith("https://") &&
       !SUPABASE_URL.includes("TU_PROYECTO") &&
@@ -540,8 +539,8 @@
     let currentUser = null;
     let currentProfile = null;
     let isAdmin = false;
-    let activeWorkspaceId = null; // ID en workspaces (uuid o 'Presupuesto')
-    let activeOwnerId = null;     // owner_id del workspace actualmente abierto
+    let activeWorkspaceId = null;
+    let activeOwnerId = null;
     let adminWorkspaces = [];
     let authMode = "login";
     let syncTimer = null;
@@ -611,7 +610,7 @@
     }
 
     const ACTIVOS_DEF = [
-      "Efectivo","Cuantas Bancarias","Títulos liquidos.","Acciones",
+      "Efectivo","Cuentas Bancarias","Fondos comunes","Títulos liquidos.","Acciones",
       "Automotores","Inmuebles","Otros"
     ];
     const DEUDAS_DEF = [
@@ -835,7 +834,7 @@
     }
 
     // Modal de Comprobantes Parciales
-    let modalCompCtx = null; // { tipo: 'ingresos'|'gastos'|'activos'|'deudas', cat?: string, idx: number }
+    let modalCompCtx = null;
 
     function getItemFromCtx(ctx) {
       if (!ctx) return null;
@@ -1018,7 +1017,6 @@
       document.getElementById("btnLogout").style.display = "inline-block";
       document.getElementById("btnRecargarNube").style.display = "inline-block";
 
-      // Leer perfil y rol desde public.profiles
       const { data: prof } = await sbClient
         .from("profiles")
         .select("id, email, nombre, rol")
@@ -1058,7 +1056,6 @@
           return { id: w.id, owner_id: w.owner_id || currentUser.id, label };
         });
 
-        // Asegurar que el admin tenga también su propio espacio en el selector
         if (!adminWorkspaces.some(w => w.id === currentUser.id)) {
           adminWorkspaces.unshift({
             id: currentUser.id,
@@ -1157,7 +1154,6 @@
             setTimeout(() => toast.textContent = "", 2500);
           }
         } else {
-          // Usuario nuevo: inicializamos su propio espacio con la plantilla base en 0
           state = {
             mesActual: new Date().toISOString().slice(0, 7),
             modoFlujo: "TODO",
@@ -1247,7 +1243,20 @@
       });
 
       let actARS = 0, actUSD = 0;
-      normList(data.activos, ACTIVOS_DEF).forEach(v => { actARS += Number(v.ars) || 0; actUSD += Number(v.usd) || 0; });
+      let liqARS = 0, liqUSD = 0;
+      const conceptosLiquidos = ["efectivo", "cuantas bancarias", "cuentas bancarias", "fondos comunes", "títulos liquidos", "titulos liquidos"];
+      normList(data.activos, ACTIVOS_DEF).forEach(v => {
+        const a = Number(v.ars) || 0;
+        const u = Number(v.usd) || 0;
+        actARS += a;
+        actUSD += u;
+        const nombre = String(v.concepto || "").toLowerCase().trim();
+        if (conceptosLiquidos.some(k => nombre.includes(k))) {
+          liqARS += a;
+          liqUSD += u;
+        }
+      });
+
       let deuARS = 0, deuUSD = 0;
       normList(data.deudas, DEUDAS_DEF).forEach(v => { deuARS += Number(v.ars) || 0; deuUSD += Number(v.usd) || 0; });
 
@@ -1256,12 +1265,13 @@
       const excARS = ingTotalARS - gasTotalARS;
       const pctAhorro = ingTotalARS > 0 ? (excARS / ingTotalARS) * 100 : 0;
       const actTotalARS = actARS + actUSD * tc;
+      const liqTotalARS = liqARS + liqUSD * tc;
       const deuTotalARS = deuARS + deuUSD * tc;
       const patNetoARS = actTotalARS - deuTotalARS;
 
       return {
         tc, ingARS, ingUSD, ingTotalARS, gasARS, gasUSD, gasTotalARS,
-        excARS, pctAhorro, actARS, actUSD, actTotalARS, deuARS, deuUSD, deuTotalARS,
+        excARS, pctAhorro, actARS, actUSD, actTotalARS, liqTotalARS, deuARS, deuUSD, deuTotalARS,
         patNetoARS, porCatARS, fijosTotalARS, variablesTotalARS
       };
     }
@@ -1558,14 +1568,15 @@
       state.pilarMeses = meses;
       persist();
       const m = calcularMetricas(state.borrador);
-      const objP2 = m.ingTotalARS * meses;
-      const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
-      const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
-      const excInv = m.patNetoARS - objP2;
-      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses de ingresos)`;
+      const objP2 = m.gasTotalARS * meses;
+      const p2Pct = objP2 > 0 ? Math.min(100, (m.liqTotalARS / objP2) * 100) : 0;
+      const faltanP2 = Math.max(0, objP2 - m.liqTotalARS);
+      const excInv = m.liqTotalARS - objP2;
+
+      document.getElementById("p2Titulo").textContent = `Segundo Pilar · Fondo de emergencia (${meses} meses de gastos)`;
       document.getElementById("p2PctLabel").textContent = `${p2Pct.toFixed(0)}%`;
       document.getElementById("p2BarFill").style.width = `${p2Pct}%`;
-      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} (${meses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
+      document.getElementById("p2Detalle").textContent = `Objetivo: ${fmtVista(objP2, m.tc)} (${meses} × gasto mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}`;
       const excValEl = document.getElementById("excInvValor");
       const excDetEl = document.getElementById("excInvDetalle");
       if (excValEl) {
@@ -1573,7 +1584,7 @@
         excValEl.className = excInv >= 0 ? "ok" : "bad";
       }
       if (excDetEl) {
-        excDetEl.textContent = `Patrimonio Neto (${fmtVista(m.patNetoARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv >= 0 ? 'Disponible para invertir' : 'Aún no supera el fondo fijado'}`;
+        excDetEl.textContent = `Liquidez (${fmtVista(m.liqTotalARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv >= 0 ? 'Disponible para invertir' : 'Aún no supera el fondo fijado'}`;
       }
     }
 
@@ -1591,28 +1602,29 @@
         <div class="kpi"><small>Patrimonio Neto</small><strong>${fmtVista(m.patNetoARS, m.tc)}</strong><div class="subline">Activos: ${fmtVista(m.actTotalARS, m.tc)} · Deudas: ${fmtVista(m.deuTotalARS, m.tc)}</div></div>
       `;
 
-      const p1Pct = m.ingTotalARS > 0 ? Math.min(100, (m.actTotalARS / m.ingTotalARS) * 100) : 0;
-      const p1Meses = m.ingTotalARS > 0 ? (m.actTotalARS / m.ingTotalARS).toFixed(1) : "0.0";
+      const p1Pct = m.gasTotalARS > 0 ? Math.min(100, (m.liqTotalARS / m.gasTotalARS) * 100) : 0;
+      const p1Meses = m.gasTotalARS > 0 ? (m.liqTotalARS / m.gasTotalARS).toFixed(1) : "0.0";
       let pilarMeses = Number(state.pilarMeses) || 12;
       if (pilarMeses < 3) pilarMeses = 3;
       if (pilarMeses > 24) pilarMeses = 24;
       pilarMeses = Math.round(pilarMeses / 3) * 3;
-      const objP2 = m.ingTotalARS * pilarMeses;
-      const p2Pct = objP2 > 0 ? Math.min(100, (m.actTotalARS / objP2) * 100) : 0;
-      const faltanP2 = Math.max(0, objP2 - m.actTotalARS);
+      const objP2 = m.gasTotalARS * pilarMeses;
+      const p2Pct = objP2 > 0 ? Math.min(100, (m.liqTotalARS / objP2) * 100) : 0;
+      const faltanP2 = Math.max(0, objP2 - m.liqTotalARS);
 
-      document.getElementById("pilaresSub").textContent = `Comparativa de tus activos actuales (${fmtVista(m.actTotalARS, m.tc)}) frente a tus ingresos mensuales (${fmtVista(m.ingTotalARS, m.tc)}).`;
-      const excInv = m.patNetoARS - objP2;
+      document.getElementById("pilaresSub").textContent = `Comparativa de tu liquidez actual (${fmtVista(m.liqTotalARS, m.tc)}) frente a tus gastos mensuales (${fmtVista(m.gasTotalARS, m.tc)}).`;
+      const excInv = m.liqTotalARS - objP2;
       document.getElementById("pilaresBox").innerHTML = `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
           <div class="pillar" style="margin-bottom:0;">
-            <div style="display:flex;justify-content:space-between;gap:8px;"><strong>Primer Pilar · Un mes de ingresos</strong><span>Cobertura: ${p1Meses} meses</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px;"><strong>Primer Pilar · Un mes de gastos</strong><span>Cobertura: ${p1Meses} meses</span></div>
             <div class="bar-bg"><div class="bar-fill" style="width:${p1Pct}%"></div></div>
-            <small style="color:var(--muted)">Objetivo: ${fmtVista(m.ingTotalARS, m.tc)} · ${m.actTotalARS>=m.ingTotalARS?'¡Objetivo cubierto!':'Faltan ' + fmtVista(m.ingTotalARS - m.actTotalARS, m.tc)}</small>
+            <small style="color:var(--muted);display:block;">Objetivo: ${fmtVista(m.gasTotalARS, m.tc)} · ${m.liqTotalARS>=m.gasTotalARS?'¡Objetivo cubierto!':'Faltan ' + fmtVista(m.gasTotalARS - m.liqTotalARS, m.tc)}</small>
+            <small style="color:var(--muted);display:block;margin-top:6px;font-style:italic;font-size:0.74rem;">ℹ️ Considera únicamente la suma de cuentas bancarias, efectivo y fondos comunes (no el patrimonio neto total).</small>
           </div>
           <div class="pillar" style="margin-bottom:0;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses de ingresos)</strong>
+              <strong id="p2Titulo">Segundo Pilar · Fondo de emergencia (${pilarMeses} meses de gastos)</strong>
               <span id="p2PctLabel">${p2Pct.toFixed(0)}%</span>
             </div>
             <div class="bar-bg"><div class="bar-fill" id="p2BarFill" style="width:${p2Pct}%"></div></div>
@@ -1622,12 +1634,13 @@
                 <span>3m</span><span>6m</span><span>9m</span><span>12m</span><span>15m</span><span>18m</span><span>21m</span><span>24m</span>
               </div>
             </div>
-            <small id="p2Detalle" style="color:var(--muted)">Objetivo: ${fmtVista(objP2, m.tc)} (${pilarMeses} × ingreso mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
+            <small id="p2Detalle" style="color:var(--muted);display:block;">Objetivo: ${fmtVista(objP2, m.tc)} (${pilarMeses} × gasto mensual) · ${faltanP2 > 0 ? 'Faltan ' + fmtVista(faltanP2, m.tc) : '¡Objetivo cubierto!'}</small>
+            <small style="color:var(--muted);display:block;margin-top:6px;font-style:italic;font-size:0.74rem;">ℹ️ Considera únicamente la suma de cuentas bancarias, efectivo y fondos comunes (no el patrimonio neto total).</small>
           </div>
           <div class="pillar" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:center;background:${excInv>=0?'var(--ok-bg)':'var(--bad-bg)'};border-color:${excInv>=0?'var(--ok-border)':'var(--bad-border)'};">
             <strong style="font-size:0.88rem;">Excedentes para invertir</strong>
             <div id="excInvValor" class="${excInv>=0?'ok':'bad'}" style="font-size:1.5rem;font-weight:800;margin:6px 0;">${fmtVista(excInv, m.tc)}</div>
-            <small id="excInvDetalle" style="color:var(--muted)">Patrimonio Neto (${fmtVista(m.patNetoARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv>=0?'Disponible para invertir':'Aún no supera el fondo fijado'}</small>
+            <small id="excInvDetalle" style="color:var(--muted)">Liquidez (${fmtVista(m.liqTotalARS, m.tc)}) − Fondo de emergencia (${fmtVista(objP2, m.tc)}) · ${excInv>=0?'Disponible para invertir':'Aún no supera el fondo fijado'}</small>
           </div>
         </div>
       `;
